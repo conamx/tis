@@ -58,6 +58,39 @@ def find_claude_cli():
     return None
 
 
+def looks_like_limit(out):
+    """짧은 답변인데 '한도 도달' 문구면 True (원고가 아니라 한도 안내)"""
+    t = (out or '').strip()
+    if not t or len(t) > 600 or re.search(r'(?m)^#\s*1\s*$', t):
+        return False
+    low = t.lower()
+    return bool(re.search(r'usage limit|limit reached|hit your limit|rate limit|resets?\s+(at\s+)?\d|사용량 한도|한도에 도달', low)
+                or re.search(r'\|\d{10}\b', t) and 'limit' in low)
+
+
+def parse_reset_time(out):
+    """한도 안내 문구에서 풀리는 시각 → 유닉스 초 (모르면 None)
+    예) 'Claude AI usage limit reached|1764633600', '... resets 8:30pm', '... resets 3am (Asia/Seoul)'"""
+    t = out or ''
+    m = re.search(r'\|(\d{10})\b', t)
+    if m:
+        return int(m.group(1))
+    m = re.search(r'resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?', t, re.I)
+    if not m:
+        return None
+    h, mi, ap = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or '').lower()
+    if ap == 'pm' and h < 12:
+        h += 12
+    if ap == 'am' and h == 12:
+        h = 0
+    import datetime as _dt
+    now = _dt.datetime.now()
+    at = now.replace(hour=h % 24, minute=mi, second=0, microsecond=0)
+    if at <= now:
+        at += _dt.timedelta(days=1)
+    return int(at.timestamp())
+
+
 def _account_env(account):
     env = os.environ.copy()
     # API 키가 환경변수에 있으면 구독 대신 API로 과금되므로 제거
@@ -216,11 +249,16 @@ def call_claude_cli(prompt, stop_flag=None, timeout=None, system_file=None,
     u = result.get('usage') or {}
     _last.info = {'stop': result.get('stop_reason') or result.get('subtype'),
                   'out_tokens': u.get('output_tokens'), 'chars': len(out)}
+    # 한도에 걸리면 Claude Code가 '한도 도달' 문구를 정상 답변처럼 돌려줄 때가 있음 → 한도로 처리
+    if looks_like_limit(out) or (rejected and len(out) < 800):
+        raise LimitError('사용량 한도에 걸렸습니다', limit.get('resetsAt') or parse_reset_time(out),
+                         ''.join(text))
     if result.get('is_error') or result.get('subtype') != 'success' or not out.strip():
         hint = ''
         low = out.lower()
         if rejected or ('limit' in low and ('usage' in low or 'reset' in low or 'hit' in low)):
-            raise LimitError('사용량 한도에 걸렸습니다', limit.get('resetsAt'), ''.join(text))
+            raise LimitError('사용량 한도에 걸렸습니다', limit.get('resetsAt') or parse_reset_time(out),
+                             ''.join(text))
         if 'login' in low or 'auth' in low:
             hint = ' → 로그인이 필요합니다'
         elif 'limit' in low:

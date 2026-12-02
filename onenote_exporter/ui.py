@@ -156,6 +156,8 @@ def _write_log_file(msg, level='inf'):
 LIMIT_GRACE = 60   # 한도 초기화 시각 + 1분 뒤에 다시 시작
 RETRY_DELAYS = (60, 300, 900)   # 한도가 아닌 실패(네트워크·서버 혼잡·시간 초과): 1분 → 5분 → 15분 뒤 다시
 SCHEDULE_RETRY_SEC = 300        # 예약 시작 실패 시 다시 시도 간격
+AUTO_RETRY_SEC = 1200           # 작업이 실패를 남기고 끝나면 이만큼 뒤 실패한 것만 자동으로 다시
+AUTO_RETRY_ROUNDS = 2
 
 
 def _keep_awake(on):
@@ -203,6 +205,8 @@ class OneNoteExporterGUI:
         self._loaded_project  = None
         self.schedule     = None    # 예약 실행 정보
         self.failed_jobs  = []      # 마지막 작업에서 실패했거나 남은 사례
+        self._auto_round  = 0       # 실패한 것 자동 다시 시도 횟수
+        self._auto_retry_job = None
         self.projects     = []
         self.cases        = {}
         self.case_rows    = {}
@@ -1023,9 +1027,24 @@ class OneNoteExporterGUI:
                 parts.append(f'{lab} {int(u[k][0] * 100)}%')
         if u.get('status') == 'rejected':
             parts.append('한도 도달')
+        same = self._same_account()
+        if same and n == 2:
+            parts = ['⚠ 계정 1과 같은 계정으로 보임 → [연결]에서 계정 2로 다시 연결']
         self.acc_status[n].config(text='● ' + ' · '.join(parts),
-                                  fg=(C['green'] if ok and u.get('status') != 'rejected' else
+                                  fg=(C['red'] if (same and n == 2) else
+                                      C['green'] if ok and u.get('status') != 'rejected' else
                                       C['orange'] if ok else C['red']))
+
+    def _same_account(self):
+        """두 계정의 토큰이 같거나, 사용량(5시간·7일 %와 초기화 시각)이 완전히 같으면 같은 계정으로 봄"""
+        t1, t2 = generator.get_token('1'), generator.get_token('2')
+        if t1 and t1 == t2:
+            return True
+        u1, u2 = generator.USAGE.get('1') or {}, generator.USAGE.get('2') or {}
+        keys = ('five_hour', 'seven_day')
+        if all(u1.get(k) and u2.get(k) for k in keys):
+            return all(u1[k] == u2[k] for k in keys)
+        return False
 
     def _token_dialog(self, n):
         """계정 연결: 장기 토큰(1년)을 발급받아 붙여넣기. 계정끼리 서로 로그아웃시키지 않음."""
@@ -1073,6 +1092,10 @@ class OneNoteExporterGUI:
             if not tok:
                 status.config(text='❌ sk-ant-oat 로 시작하는 토큰이 아닙니다. 검은 창의 토큰 전체를 복사하세요.',
                               fg=C['red']); return
+            other = generator.get_token('2' if str(n) == '1' else '1')
+            if other and other == tok:
+                status.config(text=f'❌ 다른 계정에 이미 넣은 토큰과 같습니다. 브라우저를 시크릿 창으로 열어 '
+                                   f'계정 {n}로 로그인한 뒤 토큰을 다시 받으세요.', fg=C['red']); return
             CONFIG[f'token_{n}'] = tok
             app_config.save_config()
             status.config(text='확인 중… (10초 정도)', fg=C['subtext'])
@@ -1375,10 +1398,19 @@ class OneNoteExporterGUI:
         text = self.direct_txt.get('1.0', tk.END).strip()
         return [('직접입력', text, None)] if len(text) >= 5 else []
 
-    def _retry_failed(self):
-        if not self.failed_jobs:
+    def _retry_failed(self, auto=False):
+        if not self.failed_jobs or self.generating:
             return
-        self._start_generate(jobs_override=[j[:3] for j in self.failed_jobs])
+        if not auto:
+            self._auto_round = 0          # 사람이 누르면 자동 재시도 횟수 초기화
+            if getattr(self, '_auto_retry_job', None):
+                self.root.after_cancel(self._auto_retry_job); self._auto_retry_job = None
+        self._start_generate(unattended=auto, jobs_override=[j[:3] for j in self.failed_jobs])
+
+    def _auto_retry(self):
+        self._auto_retry_job = None
+        self._ai_log_msg(f'실패한 {len(self.failed_jobs)}건 자동 다시 시도 시작', 'inf')
+        self._retry_failed(auto=True)
 
     def _start_generate(self, unattended=False, auto_n=None, jobs_override=None):
         """unattended=True: 예약 실행 (확인 창 없이 바로 시작)"""
@@ -1402,6 +1434,8 @@ class OneNoteExporterGUI:
                 self._offer_install()
             return False
 
+        if not jobs_override:
+            self._auto_round = 0
         jobs = list(jobs_override) if jobs_override else self._collect_jobs(auto_n)
         if not jobs:
             warn('경고', '사례를 체크하세요. (또는 [위에서 N개 선택])' if self.source_var.get() == 'excel'
@@ -1527,6 +1561,23 @@ class OneNoteExporterGUI:
         def worker(account):
             who = f'계정{account} ' if multi else ''
             key = account
+
+            def retry_or_fail(idx, job, tag, keep, reason):
+                """한도가 아닌 실패: 1·5·15분 뒤 다시. 다 쓰면 실패 목록에 (이유와 함께).
+                반환 True = 계속, False = 이 작업자 종료(중지됨)"""
+                n_try = tries.get(idx, 0)
+                if n_try < len(RETRY_DELAYS):
+                    tries[idx] = n_try + 1
+                    stats['retry'] += 1
+                    delay = RETRY_DELAYS[n_try]
+                    log(f'{tag} — {max(1, delay // 60)}분 뒤 다시 시도 ({n_try + 1}/{len(RETRY_DELAYS)}) · 이유: {reason[:80]}', 'warn')
+                    if not self._sleep_with_progress(key, f'{tag}  ·  다시 시도 대기', delay):
+                        q.put((idx, job)); return False
+                    q.put((idx, tuple(job[:3]) + (keep,)))
+                    return True
+                stats['failed'].append(tuple(job[:3]) + ('', reason))
+                finish(False)
+                return True
             while not self.gen_stop.is_set():
                 try:
                     idx, job = q.get_nowait()
@@ -1574,21 +1625,11 @@ class OneNoteExporterGUI:
                     if '로그인' in str(e):
                         log(f'계정{account} — 로그인이 풀려서 이 계정은 멈춥니다 (다른 계정은 계속)', 'err')
                         q.put((idx, job)); return
-                    n_try = tries.get(idx, 0)
-                    if n_try < len(RETRY_DELAYS):
-                        tries[idx] = n_try + 1
-                        stats['retry'] += 1
-                        delay = RETRY_DELAYS[n_try]
-                        done_arts = proj.split_articles(partial or '')[:-1]
-                        keep = proj.join_articles(done_arts) if done_arts else (saved or '')
-                        log(f'{tag} — {delay // 60}분 뒤 다시 시도 ({n_try + 1}/{len(RETRY_DELAYS)})', 'warn')
-                        if not self._sleep_with_progress(key, f'{tag}  ·  다시 시도 대기', delay):
-                            q.put((idx, job)); return
-                        q.put((idx, (title, case_text, case, keep)))
+                    done_arts = proj.split_articles(partial or '')[:-1]
+                    keep = proj.join_articles(done_arts) if done_arts else (saved or '')
+                    if retry_or_fail(idx, job, tag, keep, str(e)):
                         continue
-                    stats['failed'].append(job)
-                    finish(False)
-                    continue
+                    return
 
                 # 원고가 덜 왔으면(예: 7편) 빠진 번호만 이어서 쓰기
                 for attempt in range(2):
@@ -1656,10 +1697,12 @@ class OneNoteExporterGUI:
 
                 arts = ArticleParser.parse(text)
                 if not arts:
-                    log(f'{tag}: 원고 형식을 읽지 못했습니다 → {os.path.basename(fpath)}', 'err')
+                    log(f'{tag}: 원고 형식을 읽지 못했습니다 (받은 글 앞부분: {text.strip()[:80]!r}) → '
+                        f'{os.path.basename(fpath)}', 'err')
                     self._ui(lambda: self._prog_clear(key))
-                    finish(False)
-                    continue
+                    if retry_or_fail(idx, job, tag, '', '원고 형식을 읽지 못함'):
+                        continue
+                    return
                 meta = case_meta(case, case_text)
                 group = f'{stamp}_{safe}'
                 for a in arts:
@@ -1729,7 +1772,17 @@ class OneNoteExporterGUI:
                        f"성공 {ok}건 · 실패 {fail}건 · 자동 재시도 {st.get('retry', 0)}번 · 한도 대기 {st.get('wait', 0)}번")
             self._ai_log_msg(summary, 'ok' if not fail else 'warn')
             for job in self.failed_jobs:
-                self._ai_log_msg(f'  실패/남음: {job[0]}' + (f" ({job[2].key})" if job[2] else ''), 'warn')
+                why = job[4] if len(job) > 4 else '계정이 멈춰서(한도·로그인) 못 씀'
+                self._ai_log_msg(f'  실패/남음: {job[0]}' + (f" ({job[2].key})" if job[2] else '') + f' — {why[:100]}', 'warn')
+            # 실패가 있으면 20분 뒤 실패한 것만 자동으로 다시 (최대 2번) — 밤새 돌릴 때 멈추지 않게
+            if self.failed_jobs and not self.gen_stop.is_set() and self._auto_round < AUTO_RETRY_ROUNDS:
+                self._auto_round += 1
+                at = datetime.fromtimestamp(time.time() + AUTO_RETRY_SEC).strftime('%H:%M')
+                self._ai_log_msg(f'{at}에 실패한 {len(self.failed_jobs)}건을 자동으로 다시 시도합니다 '
+                                 f'({self._auto_round}/{AUTO_RETRY_ROUNDS}) — 지금 하려면 [실패한 것 다시 시도]', 'warn')
+                _keep_awake(True)
+                rid = self.root.after(AUTO_RETRY_SEC * 1000, lambda: self._auto_retry())
+                self._auto_retry_job = rid
             if hasattr(self, 'last_run_lbl') and self.last_run_lbl.winfo_exists():
                 self.last_run_lbl.config(text=f"마지막 작업: {st['start']:%m/%d %H:%M} · 성공 {ok} · 실패 {fail}",
                                          fg=C['green'] if not fail else C['orange'])
@@ -1826,7 +1879,7 @@ class OneNoteExporterGUI:
         lc = tk.Frame(w, bg=C['white'], highlightbackground=C['light'], highlightthickness=1)
         lc.pack(fill=tk.BOTH, expand=True, padx=12, pady=(8, 0))
         hdr = tk.Frame(lc, bg=C['bg']); hdr.pack(fill=tk.X, padx=1, pady=1)
-        for t, wd in (('사건번호', 14), ('OneNote 페이지 제목', 50), ('링크', 32)):
+        for t, wd in (('날짜', 8), ('사건번호', 12), ('OneNote 페이지 제목', 46), ('링크', 30)):
             tk.Label(hdr, text=t, font=(F, 9, 'bold'), bg=C['bg'], fg=C['subtext'], width=wd,
                      anchor='w').pack(side=tk.LEFT, padx=(8, 0), pady=5)
         wrap = tk.Frame(lc, bg=C['white']); wrap.pack(fill=tk.BOTH, expand=True)
@@ -1864,12 +1917,15 @@ class OneNoteExporterGUI:
                 if q and q not in pg['title'] and q not in pg['case_no']:
                     continue
                 r = tk.Frame(inner, bg=C['white']); r.pack(fill=tk.X, pady=2)
-                tk.Label(r, text=pg['case_no'] or '-', font=(F, 9), bg=C['white'], width=14,
+                td = excel_source.title_date(pg['title'])
+                tk.Label(r, text=td or '날짜없음', font=(F, 9), bg=C['white'], width=8, anchor='w',
+                         fg=C['text'] if td else C['orange']).pack(side=tk.LEFT, padx=(8, 0))
+                tk.Label(r, text=pg['case_no'] or '-', font=(F, 9), bg=C['white'], width=12,
                          anchor='w').pack(side=tk.LEFT, padx=(8, 0))
                 t = pg['title']
-                tk.Label(r, text=t[:48] + ('…' if len(t) > 48 else ''), font=(F, 9), bg=C['white'],
-                         width=50, anchor='w').pack(side=tk.LEFT, padx=(8, 0))
-                e = tk.Entry(r, font=(F, 9), width=32, relief=tk.FLAT, bg=C['bg'])
+                tk.Label(r, text=t[:44] + ('…' if len(t) > 44 else ''), font=(F, 9), bg=C['white'],
+                         width=46, anchor='w').pack(side=tk.LEFT, padx=(8, 0))
+                e = tk.Entry(r, font=(F, 9), width=30, relief=tk.FLAT, bg=C['bg'])
                 e.pack(side=tk.LEFT, ipady=3, padx=(8, 0))
                 if pg['link']:
                     e.insert(0, pg['link']); e.config(state='disabled', disabledbackground=C['white'])
@@ -1885,7 +1941,9 @@ class OneNoteExporterGUI:
                 rows.append((pg, e))
                 n += 1
             cv.yview_moveto(0)
-            status.config(text=f'{n}개 / 전체 {len(st["pages"])}개', fg=C['subtext'])
+            linked = sum(1 for p in st['pages'] if p['link'])
+            status.config(text=f'보이는 글 {n}개 / 전체 {len(st["pages"])}개 (링크 들어간 글 {linked}개)',
+                          fg=C['subtext'])
 
         q_var.trace_add('write', lambda *a: show())
 
@@ -1964,14 +2022,136 @@ class OneNoteExporterGUI:
                                   self._log(msg, 'ok')))
             threading.Thread(target=work, daemon=True).start()
 
+        def export():
+            """이미 링크가 들어간 글(숨긴 글 포함)을 엑셀로 내려받기 — 같은 url은 건너뜀"""
+            linked = [p for p in st['pages'] if p['link']]
+            if not linked:
+                status.config(text='이 섹션에는 링크가 들어간 글이 없습니다.', fg=C['subtext']); return
+            now = datetime.now()
+            pth = filedialog.asksaveasfilename(
+                parent=w, title='링크를 내려받을 엑셀 (기존 파일이면 없는 것만 이어서 추가)',
+                defaultextension='.xlsx', initialdir=os.path.dirname(os.path.abspath(xl_var.get())),
+                initialfile=f'링크목록_{now:%Y%m%d}.xlsx', filetypes=[('엑셀', '*.xlsx')], confirmoverwrite=False)
+            if not pth:
+                return
+            data = [{'날짜': excel_source.title_date(p['title']) or excel_source.page_time_label(p['time']),
+                     '아이디': id_var.get().strip(), '사건번호': p['case_no'], 'url': p['link'],
+                     '제목': excel_source.clean_title(p['title'], (), strip_var.get())} for p in linked]
+            try:
+                n = excel_source.record_upload(pth, data)
+            except PermissionError:
+                messagebox.showerror('링크 내려받기', f'{os.path.basename(pth)} 가 열려 있습니다. 닫고 다시 하세요.', parent=w)
+                return
+            except Exception as ex:
+                messagebox.showerror('링크 내려받기', f'저장 실패: {ex}', parent=w); return
+            msg = f'링크 {len(linked)}개 중 {n}개를 {os.path.basename(pth)}에 저장 (나머지는 이미 있음)'
+            status.config(text=msg, fg=C['green']); self._log(msg, 'ok')
+            if messagebox.askyesno('링크 내려받기', msg + '\n\n파일을 열까요?', parent=w):
+                app_config.open_file(pth)
+
         bf = tk.Frame(w, bg=C['bg']); bf.pack(fill=tk.X, padx=12, pady=10, side=tk.BOTTOM, before=lc)
         _btn(bf, '저장', save, bg=C['accent'], fs=10, px=24, py=6).pack(side=tk.RIGHT)
+        tk.Button(bf, text='⬇ 링크 내려받기', command=export, font=(F, 9), bg=C['light'], relief=tk.FLAT,
+                  padx=12, pady=5, cursor='hand2').pack(side=tk.LEFT)
+        tk.Button(bf, text='제목 일괄 변경', command=lambda: self._title_bulk(w, st, load), font=(F, 9),
+                  bg=C['light'], relief=tk.FLAT, padx=12, pady=5, cursor='hand2').pack(side=tk.LEFT, padx=6)
         tk.Button(bf, text='기록 엑셀 열기',
                   command=lambda: app_config.open_file(xl_var.get()) or
                   status.config(text='아직 기록이 없습니다.', fg=C['subtext']),
                   font=(F, 9), bg=C['light'], relief=tk.FLAT, padx=12, pady=5, cursor='hand2').pack(side=tk.RIGHT, padx=6)
         status.pack(side=tk.BOTTOM, anchor='w', padx=14, before=lc)
         load()
+
+    def _title_bulk(self, parent, st, reload):
+        """섹션 페이지 제목 일괄 변경: 날짜 바꾸기(11/25 → 11/26 목) 또는 글자 바꾸기"""
+        if not st['pages']:
+            messagebox.showwarning('제목 일괄 변경', '페이지를 먼저 불러오세요.', parent=parent); return
+        w = tk.Toplevel(parent)
+        w.title('제목 일괄 변경'); w.geometry('820x560'); w.configure(bg=C['bg']); w.transient(parent)
+        top = self._card(w, '제목 일괄 변경')
+        mode = tk.StringVar(value='date')
+        r1 = tk.Frame(top, bg=C['white']); r1.pack(fill=tk.X, padx=12, pady=(8, 4))
+        tk.Radiobutton(r1, text='날짜 바꾸기', variable=mode, value='date', font=(F, 9), bg=C['white'],
+                       activebackground=C['white'], command=lambda: preview()).pack(side=tk.LEFT)
+        a_var, b_var = tk.StringVar(), tk.StringVar()
+        tk.Entry(r1, textvariable=a_var, font=(F, 9), width=10, relief=tk.FLAT, bg=C['bg'], justify='center'
+                 ).pack(side=tk.LEFT, padx=(8, 4), ipady=3)
+        tk.Label(r1, text='→', font=(F, 9), bg=C['white']).pack(side=tk.LEFT)
+        tk.Entry(r1, textvariable=b_var, font=(F, 9), width=10, relief=tk.FLAT, bg=C['bg'], justify='center'
+                 ).pack(side=tk.LEFT, padx=4, ipady=3)
+        tk.Label(r1, text='예) 11/25 → 11/26  (요일은 자동)', font=(F, 9), bg=C['white'], fg=C['subtext']
+                 ).pack(side=tk.LEFT, padx=8)
+        r2 = tk.Frame(top, bg=C['white']); r2.pack(fill=tk.X, padx=12, pady=(0, 8))
+        tk.Radiobutton(r2, text='글자 바꾸기', variable=mode, value='text', font=(F, 9), bg=C['white'],
+                       activebackground=C['white'], command=lambda: preview()).pack(side=tk.LEFT)
+        c_var, d_var = tk.StringVar(), tk.StringVar()
+        tk.Entry(r2, textvariable=c_var, font=(F, 9), width=18, relief=tk.FLAT, bg=C['bg']
+                 ).pack(side=tk.LEFT, padx=(8, 4), ipady=3)
+        tk.Label(r2, text='→', font=(F, 9), bg=C['white']).pack(side=tk.LEFT)
+        tk.Entry(r2, textvariable=d_var, font=(F, 9), width=18, relief=tk.FLAT, bg=C['bg']
+                 ).pack(side=tk.LEFT, padx=4, ipady=3)
+        box = tk.Text(w, font=(F, 9), relief=tk.FLAT, bg=C['white'], wrap='none', height=18)
+        box.pack(fill=tk.BOTH, expand=True, padx=12, pady=8)
+        box.tag_config('old', foreground=C['subtext']); box.tag_config('new', foreground=C['accent'])
+        status = tk.Label(w, text='', font=(F, 9), bg=C['bg'], fg=C['subtext'])
+        plan = []
+
+        def preview(*_):
+            plan.clear()
+            if mode.get() == 'date':
+                old = a_var.get().strip()
+                new = excel_source.parse_date_label(b_var.get())
+                old_ok = not old or excel_source.parse_date_label(old)
+                for pg in st['pages']:
+                    if new and old_ok and old:
+                        nt = excel_source.replace_title_date(pg['title'], old, new)
+                        if nt and nt != pg['title']:
+                            plan.append((pg, nt))
+                hint = ('바꿀 날짜 두 개를 모두 넣으세요.' if not old or not b_var.get().strip() else
+                        '날짜 형식을 확인하세요 (예: 11/25).' if not (new and old_ok) else '')
+            else:
+                a, b = c_var.get(), d_var.get()
+                for pg in st['pages']:
+                    if a and a in pg['title']:
+                        nt = pg['title'].replace(a, b).strip()
+                        if nt and nt != pg['title']:
+                            plan.append((pg, nt))
+                hint = '' if a else '찾을 글자를 넣으세요.'
+            box.config(state='normal'); box.delete('1.0', tk.END)
+            for pg, nt in plan:
+                box.insert(tk.END, pg['title'] + '\n', 'old'); box.insert(tk.END, '  → ' + nt + '\n\n', 'new')
+            box.config(state='disabled')
+            status.config(text=hint or f'{len(plan)}개 페이지 제목이 바뀝니다.', fg=C['red'] if hint else C['text'])
+
+        for v in (a_var, b_var, c_var, d_var):
+            v.trace_add('write', preview)
+
+        def apply():
+            if not plan:
+                return
+            if not messagebox.askyesno('제목 일괄 변경', f'{len(plan)}개 페이지 제목을 바꿀까요?', parent=w):
+                return
+            todo = list(plan)
+            status.config(text='OneNote 제목 바꾸는 중…', fg=C['orange'])
+            def work():
+                ok = 0
+                for pg, nt in todo:
+                    if self.onenote.set_title(pg['id'], nt):
+                        pg['title'] = nt; ok += 1
+                msg = f'제목 {ok}개 변경' + (f' ({len(todo) - ok}개 실패)' if ok < len(todo) else '')
+                def done():
+                    self._log(msg, 'ok' if ok == len(todo) else 'warn')
+                    if w.winfo_exists():
+                        status.config(text=msg + ' · 엑셀에 이미 적힌 날짜는 따로 고쳐야 합니다.', fg=C['green'])
+                        preview()
+                    reload()
+                self._ui(done)
+            threading.Thread(target=work, daemon=True).start()
+
+        bf = tk.Frame(w, bg=C['bg']); bf.pack(fill=tk.X, padx=12, pady=10, side=tk.BOTTOM, before=box)
+        _btn(bf, '바꾸기', apply, bg=C['accent'], fs=10, px=24, py=6).pack(side=tk.RIGHT)
+        status.pack(side=tk.BOTTOM, anchor='w', padx=14, before=box)
+        preview()
 
     # ── 1편 다시 쓰기 (메인 화면 글 목록) ──
 

@@ -174,9 +174,40 @@ def upload_title(title, date_label):
     return (f'사용 {date_label} ' + rest).strip(), True
 
 
+_DATE_RE = re.compile(r'(?<!\d)(\d{1,2})\s*/\s*(\d{1,2})(?!\d)(?:\s*\(?\s*([월화수목금토일])(?:\s*\))?)?')
+
+
+def replace_title_date(title, old_label, new_label):
+    """제목 앞부분('[' 앞)의 날짜가 old_label(예 '11/25')과 같으면 new_label('11/26 목')로 바꾼다.
+    old_label 이 비어 있으면 날짜가 무엇이든 바꾼다. 날짜가 없거나 다르면 None"""
+    t = title or ''
+    cut = t.find('[')
+    head = t if cut < 0 else t[:cut]
+    m = _DATE_RE.search(head)
+    if not m or not new_label:
+        return None
+    if old_label:
+        om = _DATE_RE.search(old_label)
+        if not om or (int(om.group(1)), int(om.group(2))) != (int(m.group(1)), int(m.group(2))):
+            return None
+    return t[:m.start()] + new_label + t[m.end():]
+
+
+def page_time_label(iso):
+    """OneNote 페이지 만든 시각('2026-11-25T03:12:00.000Z') → '11/25 수' (제목에 날짜가 없을 때 대신 씀)"""
+    m = re.match(r'(\d{4})-(\d{2})-(\d{2})', iso or '')
+    if not m:
+        return ''
+    try:
+        d = datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return ''
+    return f'{d.month}/{d.day} {_WEEK[d.weekday()]}'
+
+
 def clean_title(title, exclude=(), strip_result=False):
     """기록용 제목: 첫 '[' 부터 시작, 뺄 단어 제거, (선택) 끝의 결과 괄호 제거"""
-    t = title or ''
+    t = re.sub(r'^\s*[ㅡ—–\-]+\s*', '', title or '')
     i = t.find('[')
     if i > 0:
         t = t[i:]
