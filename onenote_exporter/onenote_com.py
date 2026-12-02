@@ -21,16 +21,19 @@ TABLE_ALIGN  = 'center'
 HEADING_STYLE = {1: 'h2', 2: 'h2', 3: 'h3', 4: 'h3', 5: 'h3', 6: 'h3'}
 HEADING_FONT_PT = {'h2': 18, 'h3': 14}                        # 표(텍스트 줄) 정렬: 'center' / 'left' / 'right'
 
-TITLE_CHARS_PER_LINE = 28    # 제목이 한 줄에 들어가는 글자 수(대략). 겹치면 줄이고, 간격이 크면 늘리세요.
-TITLE_LINE_HEIGHT    = 30    # 제목 한 줄 높이(pt)
+TITLE_CHARS_PER_LINE = 22    # 제목 한 줄에 들어가는 한글 글자 수(넉넉히 적게 잡음). 아직 겹치면 줄이세요.
+TITLE_LINE_HEIGHT    = 34    # 제목 한 줄 높이(pt)
 BODY_TOP_Y           = 86.4  # 제목이 한 줄일 때 본문 시작 위치(pt)
+TITLE_GAP            = 18    # 제목과 본문 사이 여유(pt)
 
 
 def _body_top_y(title):
     """제목이 여러 줄로 꺾이면 그만큼 본문 시작 위치를 아래로 내려 겹침을 막는다."""
     import math
-    lines = max(1, math.ceil(len(title or '') / float(TITLE_CHARS_PER_LINE)))
-    return BODY_TOP_Y + (TITLE_LINE_HEIGHT * (lines - 1) + 12 if lines > 1 else 0)
+    # 한글·전각 글자는 1칸, 영문·숫자·공백·기호는 반 칸으로 계산
+    width = sum(1.0 if ord(ch) > 0x2E7F else 0.55 for ch in (title or ''))
+    lines = max(1, math.ceil(width / float(TITLE_CHARS_PER_LINE)))
+    return round(BODY_TOP_Y + TITLE_LINE_HEIGHT * (lines - 1) + TITLE_GAP, 1)
 
 
 _ONE_NS = 'http://schemas.microsoft.com/office/onenote/2013/onenote'
@@ -464,6 +467,9 @@ class OneNoteManager:
                 "  $sz.SetAttribute('width','720');$sz.SetAttribute('height','100')\n"
                 "  $outline.AppendChild($sz)|Out-Null\n"
                 "  $doc.DocumentElement.AppendChild($outline)|Out-Null\n"
+                "}else{\n"
+                "  $op=$outline.SelectSingleNode('one:Position',$mgr)\n"
+                "  if($op){$op.SetAttribute('y','"+str(_body_top_y(title))+"')}\n"
                 "}\n"
                 "$oec=$outline.SelectSingleNode('one:OEChildren',$mgr)\n"
                 "if(-not $oec){\n"

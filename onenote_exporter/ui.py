@@ -69,7 +69,7 @@ FOOTER_PRESETS = [
         ('법률사무소오엔 홈페이지', True),
         ('https://onlaw.co.kr/onlaw/counsel/index.html', False),
     ]),
-    ('진잠골프', [
+    ('진잠', [
         ('지도', True),
         ('진잠실내골프연습장', False),
         ('(12번 사진 삽입)', True),
@@ -103,7 +103,7 @@ F = '맑은 고딕'
 _CASE_NO_RE = re.compile(r'\d{2,4}\s*[가-힣]{1,4}\s*\d{1,7}(?:호)?')
 
 
-PREFIX_MAX, KEYWORD_MAX = 60, 80
+PREFIX_MAX, KEYWORD_MAX = 60, 1000   # 키워드는 길어도 됨 (여러 줄 = 원고 잘못 붙여넣기만 막음)
 
 
 def clean_field(v, limit):
@@ -1220,7 +1220,7 @@ class OneNoteExporterGUI:
         # 프로젝트 기본값을 메인 화면 접두어/키워드/하단 프리셋에 반영
         self.prefix_var.set(clean_field(s.get('접두어', '') or '', PREFIX_MAX))
         self.keyword_var.set(clean_field(s.get('상단키워드', '') or '', KEYWORD_MAX))
-        wanted = set(s.get('하단프리셋') or [])
+        wanted = {('진잠' if n == '진잠골프' else n) for n in (s.get('하단프리셋') or [])}   # 예전 이름 호환
         for var, (name, _) in zip(self.footer_preset_vars, FOOTER_PRESETS):
             var.set(name in wanted)
         self.direct_hint.config(text=s.get('입력안내', ''))
