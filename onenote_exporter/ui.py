@@ -153,6 +153,7 @@ def _write_log_file(msg, level='inf'):
         pass
 
 
+LIMIT_MAX_WAIT_H = 8 * 24   # 한도가 풀릴 때까지 최대 기다리는 시간 (7일 한도도 기다렸다가 이어서)
 LIMIT_GRACE = 60   # 한도 초기화 시각 + 1분 뒤에 다시 시작
 RETRY_DELAYS = (60, 300, 900)   # 한도가 아닌 실패(네트워크·서버 혼잡·시간 초과): 1분 → 5분 → 15분 뒤 다시
 SCHEDULE_RETRY_SEC = 300        # 예약 시작 실패 시 다시 시도 간격
@@ -1504,7 +1505,7 @@ class OneNoteExporterGUI:
         """한도가 풀릴 때까지 기다림. 풀리면 True, 중지/너무 길면 False"""
         now = time.time()
         target = (resets_at + LIMIT_GRACE) if resets_at else now + 30 * 60   # 시각을 모르면 30분 뒤 다시 시도
-        if target - now > 12 * 3600:
+        if target - now > LIMIT_MAX_WAIT_H * 3600:
             log(f'{tag} — 한도가 {datetime.fromtimestamp(target):%m/%d %H:%M}에 풀려서 이 계정은 멈춥니다', 'err')
             return False
         at = datetime.fromtimestamp(target).strftime('%H:%M')
@@ -2079,8 +2080,8 @@ class OneNoteExporterGUI:
         tk.Label(r1, text='→', font=(F, 9), bg=C['white']).pack(side=tk.LEFT)
         tk.Entry(r1, textvariable=b_var, font=(F, 9), width=10, relief=tk.FLAT, bg=C['bg'], justify='center'
                  ).pack(side=tk.LEFT, padx=4, ipady=3)
-        tk.Label(r1, text='예) 11/25 → 11/26  (요일은 자동)', font=(F, 9), bg=C['white'], fg=C['subtext']
-                 ).pack(side=tk.LEFT, padx=8)
+        tk.Label(r1, text='예) 11/25 → 11/26 (요일 자동) · 왼쪽을 비우면 날짜 있는 글 전부 표시', font=(F, 9),
+                 bg=C['white'], fg=C['subtext']).pack(side=tk.LEFT, padx=8)
         r2 = tk.Frame(top, bg=C['white']); r2.pack(fill=tk.X, padx=12, pady=(0, 8))
         tk.Radiobutton(r2, text='글자 바꾸기', variable=mode, value='text', font=(F, 9), bg=C['white'],
                        activebackground=C['white'], command=lambda: preview()).pack(side=tk.LEFT)
@@ -2090,11 +2091,38 @@ class OneNoteExporterGUI:
         tk.Label(r2, text='→', font=(F, 9), bg=C['white']).pack(side=tk.LEFT)
         tk.Entry(r2, textvariable=d_var, font=(F, 9), width=18, relief=tk.FLAT, bg=C['bg']
                  ).pack(side=tk.LEFT, padx=4, ipady=3)
-        box = tk.Text(w, font=(F, 9), relief=tk.FLAT, bg=C['white'], wrap='none', height=18)
-        box.pack(fill=tk.BOTH, expand=True, padx=12, pady=8)
-        box.tag_config('old', foreground=C['subtext']); box.tag_config('new', foreground=C['accent'])
+        r3 = tk.Frame(top, bg=C['white']); r3.pack(fill=tk.X, padx=12, pady=(0, 8))
+        tk.Label(r3, text='찾기', font=(F, 9), bg=C['white'], fg=C['subtext']).pack(side=tk.LEFT)
+        f_var = tk.StringVar()
+        tk.Entry(r3, textvariable=f_var, font=(F, 9), width=24, relief=tk.FLAT, bg=C['bg']
+                 ).pack(side=tk.LEFT, padx=6, ipady=3)
+        self._small_btn(r3, '전체 해제', lambda: set_all(False)).pack(side=tk.RIGHT)
+        self._small_btn(r3, '전체 선택', lambda: set_all(True)).pack(side=tk.RIGHT, padx=4)
+        # 체크 목록 (바꿀 것만 골라서)
+        lf = tk.Frame(w, bg=C['white'], highlightbackground=C['light'], highlightthickness=1)
+        lf.pack(fill=tk.BOTH, expand=True, padx=12, pady=8)
+        sb = tk.Scrollbar(lf); sb.pack(side=tk.RIGHT, fill=tk.Y)
+        cv = tk.Canvas(lf, bg=C['white'], highlightthickness=0, yscrollcommand=sb.set)
+        cv.pack(side=tk.LEFT, fill=tk.BOTH, expand=True); sb.config(command=cv.yview)
+        inner = tk.Frame(cv, bg=C['white'])
+        cv.create_window((0, 0), window=inner, anchor='nw')
+        inner.bind('<Configure>', lambda e: cv.config(scrollregion=cv.bbox('all')))
+        wheel = lambda e: cv.yview_scroll(-1 * (e.delta // 120), 'units')
+        cv.bind('<Enter>', lambda e: cv.bind_all('<MouseWheel>', wheel))
+        cv.bind('<Leave>', lambda e: cv.unbind_all('<MouseWheel>'))
+        box = lf
         status = tk.Label(w, text='', font=(F, 9), bg=C['bg'], fg=C['subtext'])
-        plan = []
+        plan = []          # [(페이지, 새 제목, 체크 변수)]
+        checked = set()    # 체크한 페이지 ID (목록이 바뀌어도 유지)
+
+        def count():
+            n = sum(1 for _, _, v in plan if v.get())
+            status.config(text=f'후보 {len(plan)}개 중 {n}개 선택 — 체크한 것만 바뀝니다.', fg=C['text'])
+
+        def set_all(on):
+            for pg, _, v in plan:
+                v.set(on); (checked.add if on else checked.discard)(pg['id'])
+            count()
 
         def preview(*_):
             plan.clear()
@@ -2102,42 +2130,64 @@ class OneNoteExporterGUI:
                 old = a_var.get().strip()
                 new = excel_source.parse_date_label(b_var.get())
                 old_ok = not old or excel_source.parse_date_label(old)
+                cands = []
                 for pg in st['pages']:
-                    if new and old_ok and old:
+                    if new and old_ok:
                         nt = excel_source.replace_title_date(pg['title'], old, new)
                         if nt and nt != pg['title']:
-                            plan.append((pg, nt))
-                hint = ('바꿀 날짜 두 개를 모두 넣으세요.' if not old or not b_var.get().strip() else
+                            cands.append((pg, nt))
+                hint = ('새 날짜를 넣으세요 (예: 11/26).' if not b_var.get().strip() else
                         '날짜 형식을 확인하세요 (예: 11/25).' if not (new and old_ok) else '')
             else:
                 a, b = c_var.get(), d_var.get()
+                cands = []
                 for pg in st['pages']:
                     if a and a in pg['title']:
                         nt = pg['title'].replace(a, b).strip()
                         if nt and nt != pg['title']:
-                            plan.append((pg, nt))
+                            cands.append((pg, nt))
                 hint = '' if a else '찾을 글자를 넣으세요.'
-            box.config(state='normal'); box.delete('1.0', tk.END)
-            for pg, nt in plan:
-                box.insert(tk.END, pg['title'] + '\n', 'old'); box.insert(tk.END, '  → ' + nt + '\n\n', 'new')
-            box.config(state='disabled')
-            status.config(text=hint or f'{len(plan)}개 페이지 제목이 바뀝니다.', fg=C['red'] if hint else C['text'])
+            fq = f_var.get().strip()
+            if fq:
+                cands = [(pg, nt) for pg, nt in cands if fq in pg['title'] or fq in pg.get('case_no', '')]
+            for c in inner.winfo_children():
+                c.destroy()
+            for pg, nt in cands:
+                v = tk.BooleanVar(value=pg['id'] in checked)
+                def tog(v=v, pid=pg['id']):
+                    (checked.add if v.get() else checked.discard)(pid); count()
+                row = tk.Frame(inner, bg=C['white']); row.pack(fill=tk.X, anchor='w', pady=2)
+                tk.Checkbutton(row, variable=v, command=tog, bg=C['white'], activebackground=C['white'],
+                               selectcolor=C['white']).pack(side=tk.LEFT, anchor='n')
+                txt = tk.Frame(row, bg=C['white']); txt.pack(side=tk.LEFT, fill=tk.X)
+                tk.Label(txt, text=pg['title'], font=(F, 9), bg=C['white'], fg=C['subtext'], anchor='w'
+                         ).pack(anchor='w')
+                tk.Label(txt, text='→ ' + nt, font=(F, 9), bg=C['white'], fg=C['accent'], anchor='w'
+                         ).pack(anchor='w')
+                plan.append((pg, nt, v))
+            cv.yview_moveto(0)
+            if hint:
+                status.config(text=hint, fg=C['red'])
+            elif not plan:
+                status.config(text='바꿀 수 있는 제목이 없습니다.', fg=C['subtext'])
+            else:
+                count()
 
-        for v in (a_var, b_var, c_var, d_var):
+        for v in (a_var, b_var, c_var, d_var, f_var):
             v.trace_add('write', preview)
 
         def apply():
-            if not plan:
+            todo = [(pg, nt) for pg, nt, v in plan if v.get()]
+            if not todo:
+                status.config(text='바꿀 페이지를 체크하세요.', fg=C['red']); return
+            if not messagebox.askyesno('제목 일괄 변경', f'체크한 {len(todo)}개 페이지 제목을 바꿀까요?', parent=w):
                 return
-            if not messagebox.askyesno('제목 일괄 변경', f'{len(plan)}개 페이지 제목을 바꿀까요?', parent=w):
-                return
-            todo = list(plan)
             status.config(text='OneNote 제목 바꾸는 중…', fg=C['orange'])
             def work():
                 ok = 0
                 for pg, nt in todo:
                     if self.onenote.set_title(pg['id'], nt):
-                        pg['title'] = nt; ok += 1
+                        pg['title'] = nt; ok += 1; checked.discard(pg['id'])
                 msg = f'제목 {ok}개 변경' + (f' ({len(todo) - ok}개 실패)' if ok < len(todo) else '')
                 def done():
                     self._log(msg, 'ok' if ok == len(todo) else 'warn')
