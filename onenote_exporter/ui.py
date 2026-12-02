@@ -154,6 +154,8 @@ def _write_log_file(msg, level='inf'):
 
 
 LIMIT_GRACE = 60   # 한도 초기화 시각 + 1분 뒤에 다시 시작
+RETRY_DELAYS = (60, 300, 900)   # 한도가 아닌 실패(네트워크·서버 혼잡·시간 초과): 1분 → 5분 → 15분 뒤 다시
+SCHEDULE_RETRY_SEC = 300        # 예약 시작 실패 시 다시 시도 간격
 
 
 def _keep_awake(on):
@@ -200,6 +202,7 @@ class OneNoteExporterGUI:
         self._pending_section = None
         self._loaded_project  = None
         self.schedule     = None    # 예약 실행 정보
+        self.failed_jobs  = []      # 마지막 작업에서 실패했거나 남은 사례
         self.projects     = []
         self.cases        = {}
         self.case_rows    = {}
@@ -869,11 +872,17 @@ class OneNoteExporterGUI:
         tk.Button(run, text='⏰ 예약', command=self._open_schedule, font=(F, 9), bg=C['light'],
                   fg=C['text'], relief=tk.FLAT, padx=12, pady=6, cursor='hand2'
                   ).pack(side=tk.RIGHT, padx=(0, 6))
+        self.retry_btn = tk.Button(run, text='실패한 것 다시 시도', command=self._retry_failed, font=(F, 9),
+                                   bg=C['light'], fg=C['text'], relief=tk.FLAT, padx=12, pady=6,
+                                   cursor='hand2', state=tk.DISABLED)
+        self.retry_btn.pack(side=tk.RIGHT, padx=(0, 6))
         self.sched_lbl = tk.Label(run, text='', font=(F, 9), bg=C['bg'], fg=C['accent'])
         self.sched_lbl.pack(side=tk.LEFT, padx=10)
 
         # ── 진행 상황 ──
         lc = self._card(win, '진행 상황', side=tk.BOTTOM)
+        self.last_run_lbl = tk.Label(lc._top, text='', font=(F, 8), bg=C['bg'], fg=C['subtext'])
+        self.last_run_lbl.pack(side=tk.LEFT, padx=(0, 8))
         self.wait_limit_var = tk.BooleanVar(value=True)
         self.autofix_var = tk.BooleanVar(value=True)
         for text, var in [('한도에 걸리면 기다렸다 이어 쓰기', self.wait_limit_var),
@@ -1366,7 +1375,12 @@ class OneNoteExporterGUI:
         text = self.direct_txt.get('1.0', tk.END).strip()
         return [('직접입력', text, None)] if len(text) >= 5 else []
 
-    def _start_generate(self, unattended=False, auto_n=None):
+    def _retry_failed(self):
+        if not self.failed_jobs:
+            return
+        self._start_generate(jobs_override=[j[:3] for j in self.failed_jobs])
+
+    def _start_generate(self, unattended=False, auto_n=None, jobs_override=None):
         """unattended=True: 예약 실행 (확인 창 없이 바로 시작)"""
         if self.generating:
             return False
@@ -1388,7 +1402,7 @@ class OneNoteExporterGUI:
                 self._offer_install()
             return False
 
-        jobs = self._collect_jobs(auto_n)
+        jobs = list(jobs_override) if jobs_override else self._collect_jobs(auto_n)
         if not jobs:
             warn('경고', '사례를 체크하세요. (또는 [위에서 N개 선택])' if self.source_var.get() == 'excel'
                  else '사건자료(또는 주제)를 입력하세요.')
@@ -1480,7 +1494,9 @@ class OneNoteExporterGUI:
         for i, job in enumerate(jobs, 1):
             q.put((i, job))
         total = len(jobs)
-        stats = {'ok': 0, 'fail': 0, 'done': 0}
+        stats = {'ok': 0, 'fail': 0, 'done': 0, 'retry': 0, 'wait': 0,
+                 'start': datetime.now(), 'failed': []}
+        tries = {}                        # 사례 번호 → 재시도 횟수
         lock = threading.Lock()          # 통계·사용기록
         export_lock = threading.Lock()   # OneNote는 동시에 쓰지 않음
         multi = len(accounts) > 1
@@ -1537,6 +1553,8 @@ class OneNoteExporterGUI:
                         log(f'{tag} — 한도로 끊김 · 다 쓴 {len(done_arts)}편은 보관, 나머지만 이어서 씁니다', 'warn')
                     q.put((idx, (title, case_text, case, keep)))   # 다시 대기열로 (다른 계정이 먼저 가져갈 수도 있음)
                     if opts['wait_limit'] and self._wait_limit(key, f'계정{account}', e.resets_at, log):
+                        stats['wait'] += 1
+                        log(f'계정{account} — 한도 풀림, 다시 시작', 'ok')
                         continue
                     log(f'계정{account} — 사용량 한도로 멈춤', 'err')
                     self._ui(lambda: self._prog_clear(key))
@@ -1551,9 +1569,25 @@ class OneNoteExporterGUI:
                             f.write(partial)
                         log(f'  써진 부분까지 저장: {os.path.basename(pp)}', 'warn')
                     self._ui(lambda: self._prog_clear(key))
+                    if '중지' in str(e):
+                        q.put((idx, job)); return
+                    if '로그인' in str(e):
+                        log(f'계정{account} — 로그인이 풀려서 이 계정은 멈춥니다 (다른 계정은 계속)', 'err')
+                        q.put((idx, job)); return
+                    n_try = tries.get(idx, 0)
+                    if n_try < len(RETRY_DELAYS):
+                        tries[idx] = n_try + 1
+                        stats['retry'] += 1
+                        delay = RETRY_DELAYS[n_try]
+                        done_arts = proj.split_articles(partial or '')[:-1]
+                        keep = proj.join_articles(done_arts) if done_arts else (saved or '')
+                        log(f'{tag} — {delay // 60}분 뒤 다시 시도 ({n_try + 1}/{len(RETRY_DELAYS)})', 'warn')
+                        if not self._sleep_with_progress(key, f'{tag}  ·  다시 시도 대기', delay):
+                            q.put((idx, job)); return
+                        q.put((idx, (title, case_text, case, keep)))
+                        continue
+                    stats['failed'].append(job)
                     finish(False)
-                    if '중지' in str(e) or '로그인' in str(e):
-                        return
                     continue
 
                 # 원고가 덜 왔으면(예: 7편) 빠진 번호만 이어서 쓰기
@@ -1657,15 +1691,48 @@ class OneNoteExporterGUI:
             t.start()
         for t in threads:
             t.join()
-        self._ui(lambda: self._generate_done(stats['ok'], stats['fail']))
+        while not q.empty():              # 계정이 멈춰서 못 쓴 사례
+            try:
+                stats['failed'].append(q.get_nowait()[1])
+            except Exception:
+                break
+        stats['end'] = datetime.now()
+        self._ui(lambda: self._generate_done(stats['ok'], len(stats['failed']), stats))
 
     def _add_articles(self, arts):
         self.articles.extend(arts)
         self._rebuild_checks()
         self.count_lbl.config(text=f'{len(self.articles)}개')
 
-    def _generate_done(self, ok, fail):
+    def _sleep_with_progress(self, key, label, seconds):
+        """재시도 대기 (중지 누르면 False)"""
+        end = time.time() + seconds
+        at = datetime.fromtimestamp(end).strftime('%H:%M')
+        while time.time() < end:
+            if self.gen_stop.is_set():
+                return False
+            left = int(end - time.time())
+            self._ui(lambda left=left: self._prog_set(key, f'{label} · {at}에 다시 시작 (남은 {left // 60}분 {left % 60:02d}초)', 0.0))
+            time.sleep(2)
+        return True
+
+    def _generate_done(self, ok, fail, stats=None):
         self.generating = False
+        st = stats or {}
+        self.failed_jobs = list(st.get('failed', []))
+        if self.ai_win and self.ai_win.winfo_exists():
+            self.retry_btn.config(state=tk.NORMAL if self.failed_jobs else tk.DISABLED,
+                                  text=f'실패한 것 다시 시도 ({len(self.failed_jobs)})' if self.failed_jobs
+                                  else '실패한 것 다시 시도')
+        if st.get('start'):
+            summary = (f"작업 요약 · {st['start']:%m/%d %H:%M} 시작 → {st.get('end', datetime.now()):%H:%M} 끝 · "
+                       f"성공 {ok}건 · 실패 {fail}건 · 자동 재시도 {st.get('retry', 0)}번 · 한도 대기 {st.get('wait', 0)}번")
+            self._ai_log_msg(summary, 'ok' if not fail else 'warn')
+            for job in self.failed_jobs:
+                self._ai_log_msg(f'  실패/남음: {job[0]}' + (f" ({job[2].key})" if job[2] else ''), 'warn')
+            if hasattr(self, 'last_run_lbl') and self.last_run_lbl.winfo_exists():
+                self.last_run_lbl.config(text=f"마지막 작업: {st['start']:%m/%d %H:%M} · 성공 {ok} · 실패 {fail}",
+                                         fg=C['green'] if not fail else C['orange'])
         if not self.schedule:
             _keep_awake(False)
         self._prog_clear()
@@ -1675,7 +1742,6 @@ class OneNoteExporterGUI:
         if self.is_connected:
             self.export_btn.config(state=tk.NORMAL)
         self.prog_status.config(text='')
-        self._ai_log_msg(f'끝: 성공 {ok}건 / 실패 {fail}건', 'ok' if not fail else 'warn')
         self._set_status(f'AI 생성 완료: {ok}건', C['green'] if not fail else C['orange'])
         self._fill_cases()
         try:
@@ -2081,8 +2147,20 @@ class OneNoteExporterGUI:
         if self.ai_win:
             self.ai_win.deiconify()
         self._ai_log_msg('예약 시간 — 원고 생성 시작', 'ok')
-        if not self._start_generate(unattended=True, auto_n=sc['auto_n']):
-            self._ai_log_msg('예약 실행을 시작하지 못했습니다 (위 메시지 참고)', 'err')
+        self._scheduled_start(sc['auto_n'], 0)
+
+    def _scheduled_start(self, auto_n, attempt):
+        """예약 시작이 실패하면(인터넷·로그인 확인 실패 등) 5분마다 다시 (최대 30분)"""
+        if self._start_generate(unattended=True, auto_n=auto_n):
+            if attempt:
+                self._ai_log_msg(f'예약 실행 시작됨 ({attempt}번째 재시도에서)', 'ok')
+            return
+        if attempt < 6:
+            at = datetime.fromtimestamp(time.time() + SCHEDULE_RETRY_SEC).strftime('%H:%M')
+            self._ai_log_msg(f'예약 실행을 시작하지 못함 → {at}에 다시 시도 ({attempt + 1}/6)', 'warn')
+            self.root.after(SCHEDULE_RETRY_SEC * 1000, lambda: self._scheduled_start(auto_n, attempt + 1))
+        else:
+            self._ai_log_msg('예약 실행을 30분 동안 시작하지 못해 포기했습니다 (위 메시지 참고)', 'err')
             _keep_awake(False)
 
     # ── 지침 관리 (파일 추가·삭제·수정, 검사 규칙) ──
