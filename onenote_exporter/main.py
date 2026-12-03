@@ -32,7 +32,7 @@ def _parse_args():
     parser.add_argument(
         '--version', '-v',
         action='version',
-        version='OneNote Exporter 3.0',
+        version='OneNote Exporter 3.1',
     )
     return parser.parse_args()
 
