@@ -203,30 +203,50 @@ PAGES_PS = (
     "  $m2.AddNamespace('one',$d.DocumentElement.NamespaceURI)\n"
     "  $ts=@($d.SelectNodes('//one:Outline//one:T',$m2) | Select-Object -First 6 | ForEach-Object { $_.InnerText })\n"
     "  $rows+=[pscustomobject]@{id=$pg.GetAttribute('ID');title=$pg.GetAttribute('name');"
-    "time=$pg.GetAttribute('dateTime');head=($ts -join \"`n\")}\n"
+    "time=$pg.GetAttribute('dateTime');head=($ts -join [string][char]30)}\n"
     "}\n"
     "$json=ConvertTo-Json -InputObject @($rows) -Depth 3\n"
     "[System.IO.File]::WriteAllText(__OUT__,$json,[System.Text.Encoding]::UTF8)\n"
 )
 
 
+_URL_HREF = re.compile(r'href\s*=\s*["\']?(https?://[^"\'\s>]+)', re.I)
+_URL_TEXT = re.compile(r'https?://[^\s<>"\']+', re.I)
+
+
+def _find_link(seg):
+    """한 줄(OneNote T의 HTML)에서 링크 주소 찾기: <a href> 우선, 없으면 글자로 적힌 주소"""
+    import html
+    m = _URL_HREF.search(seg or '')
+    if not m:
+        m = _URL_TEXT.search(re.sub(r'<[^>]+>', ' ', seg or ''))
+    if not m:
+        return ''
+    return html.unescape(m.group(1) if m.lastindex else m.group(0)).rstrip('.,)')
+
+
 def parse_page_rows(data):
-    """PAGES_PS 결과 → 사건번호·로톡 링크를 뽑아 정리 (OneNote 순서 그대로)"""
+    """PAGES_PS 결과 → 사건번호·링크를 뽑아 정리 (OneNote 순서 그대로).
+    링크는 본문 맨 위쪽(사건번호 줄 위, 또는 처음 세 줄)에 있는 주소 — 매크로로 넣었든, 직접 붙여넣었든,
+    다른 컴퓨터에서 넣었든 상관없이 읽는다."""
     rows = []
     for r in data or []:
         head = r.get('head') or ''
+        segs = head.split('\x1e') if '\x1e' in head else head.split('\n')
         text = re.sub(r'<[^>]+>', ' ', head)
         cm = re.search(r'사건번호\s*[:：]\s*([0-9]{2,4}\s*[가-힣]{1,4}\s*[0-9]{1,7}(?:호)?)', text)
-        # 맨 위에 넣은 링크 줄 (주소만 있는 줄, 또는 예전 '로톡 링크: 주소' 줄)
-        first = (head.split('\n') or [''])[0]
-        lm = re.search(r'href=["\'](https?://[^"\']+)["\']', first)
-        if not lm and '로톡 링크' in head:
-            lm = re.search(r'href=["\'](https?://[^"\']+)["\']', head) or \
-                re.search(r'로톡 링크\s*[:：]\s*(https?://\S+)', text)
+        link = ''
+        for k, seg in enumerate(segs[:3]):
+            plain = re.sub(r'<[^>]+>', ' ', seg)
+            link = _find_link(seg)
+            if link or '사건번호' in plain:
+                break                            # 사건번호 줄까지 왔는데 없으면 링크 없음
+        if not link and '로톡 링크' in head:
+            link = _find_link(head)
         rows.append({'id': r.get('id', ''), 'title': (r.get('title') or '').strip(),
                      'time': r.get('time') or '',
                      'case_no': cm.group(1).replace(' ', '') if cm else '',
-                     'link': lm.group(1) if lm else ''})
+                     'link': link})
     return rows   # OneNote 페이지 목록과 같은 순서 (한 번에 붙여넣기가 위에서부터 맞게 들어가도록)
 
 
@@ -587,6 +607,36 @@ class OneNoteManager:
             Path(sf).write_text(section_id, encoding='utf-8')
             Path(ps1).write_text(PAGES_PS.replace('__SID__', self._q(sf)).replace('__OUT__', self._q(of)),
                                  encoding='utf-8-sig')
+            self._run_ps_file(ps1, timeout=_DEFAULT_TIMEOUT)
+            import json
+            raw = Path(of).read_text(encoding='utf-8-sig').strip()
+            data = json.loads(raw) if raw else []
+            if isinstance(data, dict):
+                data = [data]
+            return parse_page_rows(data)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def list_titles(self, section_id):
+        """페이지 제목만 빠르게 (본문은 안 읽음) → [{'id','title','time','case_no':'','link':''}]"""
+        tmp = tempfile.mkdtemp(prefix='on_titles_')
+        try:
+            sf = os.path.join(tmp, 'sid.txt'); of = os.path.join(tmp, 'out.json'); ps1 = os.path.join(tmp, 't.ps1')
+            Path(sf).write_text(section_id, encoding='utf-8')
+            Path(ps1).write_text(
+                "$ErrorActionPreference='Stop'\n"
+                "$sid=[System.IO.File]::ReadAllText(" + self._q(sf) + ",[System.Text.Encoding]::UTF8).Trim()\n"
+                "$on=New-Object -ComObject OneNote.Application\n"
+                "[string]$h=''\n"
+                "$on.GetHierarchy($sid,4,[ref]$h)\n"
+                "$hd=[xml]$h\n"
+                "$m=New-Object System.Xml.XmlNamespaceManager($hd.NameTable)\n"
+                "$m.AddNamespace('one',$hd.DocumentElement.NamespaceURI)\n"
+                "$rows=@(foreach($pg in $hd.SelectNodes('//one:Page',$m)){ [pscustomobject]@{id=$pg.GetAttribute('ID');"
+                "title=$pg.GetAttribute('name');time=$pg.GetAttribute('dateTime');head=''} })\n"
+                "$json=ConvertTo-Json -InputObject @($rows) -Depth 3\n"
+                "[System.IO.File]::WriteAllText(" + self._q(of) + ",$json,[System.Text.Encoding]::UTF8)\n",
+                encoding='utf-8-sig')
             self._run_ps_file(ps1, timeout=_DEFAULT_TIMEOUT)
             import json
             raw = Path(of).read_text(encoding='utf-8-sig').strip()

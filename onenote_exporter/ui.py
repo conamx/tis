@@ -2176,36 +2176,41 @@ class OneNoteExporterGUI:
         show()
 
     def _title_bulk_main(self):
-        """메인 화면에서 바로: 지금 고른 섹션의 페이지를 읽어서 제목 일괄 변경 창을 연다"""
+        """메인 화면에서 바로: 창을 먼저 열고, 지금 고른 섹션의 제목을 읽어 채운다"""
         if not self.is_connected:
-            messagebox.showwarning('제목 일괄 변경', 'OneNote가 연결되어 있어야 합니다.'); return
+            messagebox.showwarning('제목 일괄 변경', 'OneNote가 연결되어 있지 않습니다.\nOneNote를 켠 뒤 매크로를 다시 시작하세요.')
+            return
         sec = self._section_map.get(self.section_var.get())
         if not sec:
-            messagebox.showwarning('제목 일괄 변경', '위에서 OneNote 섹션을 먼저 고르세요.'); return
+            messagebox.showwarning('제목 일괄 변경', '위의 [섹션]에서 OneNote 섹션을 먼저 고르세요.'); return
         st = {'pages': []}
-        self._log(f'제목 일괄 변경 — {self.section_var.get()} 페이지 읽는 중…')
-        def load_pages(then=None):
+        ui = {}
+        def load_pages():
+            if ui.get('loading'):
+                ui['loading']()
             def work():
                 try:
-                    pages = self.onenote.list_pages(sec.id)
+                    pages = self.onenote.list_titles(sec.id)
                 except Exception as ex:
                     msg = str(ex)[:80]
-                    self._ui(lambda: self._log(f'페이지 읽기 실패: {msg}', 'err')); return
+                    self._ui(lambda: ui.get('failed') and ui['failed'](f'페이지 읽기 실패: {msg}')); return
                 def done():
                     st['pages'][:] = pages
-                    if then:
-                        then()
+                    if ui.get('loaded'):
+                        ui['loaded']()
                 self._ui(done)
             threading.Thread(target=work, daemon=True).start()
-        load_pages(lambda: self._title_bulk(self.root, st, lambda: load_pages()))
+        self._title_bulk(self.root, st, load_pages, hooks=ui, section=self.section_var.get())
+        load_pages()
 
-    def _title_bulk(self, parent, st, reload):
+    def _title_bulk(self, parent, st, reload, hooks=None, section=''):
         """섹션 페이지 제목 일괄 변경: 날짜 바꾸기(11/25 → 11/26 목) 또는 글자 바꾸기"""
-        if not st['pages']:
+        if not st['pages'] and hooks is None:
             messagebox.showwarning('제목 일괄 변경', '페이지를 먼저 불러오세요.', parent=parent); return
         w = tk.Toplevel(parent)
         w.title('제목 일괄 변경'); w.geometry('820x560'); w.configure(bg=C['bg']); w.transient(parent)
-        top = self._card(w, '제목 일괄 변경')
+        top = self._card(w, '제목 일괄 변경' + (f'  ·  {section}' if section else ''))
+        w.lift(); w.focus_force()
         mode = tk.StringVar(value='date')
         r1 = tk.Frame(top, bg=C['white']); r1.pack(fill=tk.X, padx=12, pady=(8, 4))
         tk.Radiobutton(r1, text='날짜 바꾸기', variable=mode, value='date', font=(F, 9), bg=C['white'],
@@ -2282,7 +2287,8 @@ class OneNoteExporterGUI:
                         nt = excel_source.replace_title_date(pg['title'], old, new)
                         if nt and nt != pg['title']:
                             cands.append((pg, nt))
-                hint = ('새 날짜를 넣으세요 (예: 11/26).' if not b_var.get().strip() else
+                hint = (f'페이지 {len(st["pages"])}개 · 바꿀 날짜를 넣으세요 (예: 11/30 → 12/01).'
+                        if not b_var.get().strip() else
                         '날짜 형식을 확인하세요 (예: 11/25).' if not (new and old_ok) else '')
             else:
                 a, b = c_var.get(), d_var.get()
@@ -2359,6 +2365,12 @@ class OneNoteExporterGUI:
         bf = tk.Frame(w, bg=C['bg']); bf.pack(fill=tk.X, padx=12, pady=10, side=tk.BOTTOM, before=box)
         _btn(bf, '바꾸기', apply, bg=C['accent'], fs=10, px=24, py=6).pack(side=tk.RIGHT)
         status.pack(side=tk.BOTTOM, anchor='w', padx=14, before=box)
+        if hooks is not None:
+            hooks['loading'] = lambda: w.winfo_exists() and status.config(
+                text='OneNote에서 페이지 제목 읽는 중…', fg=C['orange'])
+            hooks['loaded'] = lambda: w.winfo_exists() and (preview(), status.cget('text') or
+                                                            status.config(text=f'페이지 {len(st["pages"])}개'))
+            hooks['failed'] = lambda m: w.winfo_exists() and status.config(text=m, fg=C['red'])
         preview()
 
     # ── 1편 다시 쓰기 (메인 화면 글 목록) ──
