@@ -20,6 +20,7 @@ if not defined ISCC (
   echo   설치 파일까지 만들려면: winget install JRSoftware.InnoSetup  후 build.bat 다시 실행
   goto :done
 )
+python share_tokens.py
 "%ISCC%" /Q installer.iss || goto :error
 echo   installer 폴더에 OneNoteExporter_Setup_*.exe 생성 — 이 파일 하나만 다른 사람에게 주면 됩니다.
 

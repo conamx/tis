@@ -266,8 +266,6 @@ class OneNoteExporterGUI:
         tk.Entry(cfg, textvariable=self.prefix_var, font=(F, 9),
                  width=18, relief=tk.FLAT, bg=C['bg'], insertbackground=C['text']
                  ).grid(row=0, column=5, padx=(0,3), pady=6, ipady=4)
-        tk.Label(cfg, text='예) ○ 성지 [블로그]', font=(F, 8),
-                 bg=C['white'], fg='#94a3b8').grid(row=0, column=6, padx=(0,6))
 
         cfg.columnconfigure(7, weight=1)
         self.export_btn = _btn(cfg, 'OneNote로 내보내기', self._export,
@@ -282,8 +280,6 @@ class OneNoteExporterGUI:
         tk.Entry(cfg, textvariable=self.keyword_var, font=(F, 9),
                  width=22, relief=tk.FLAT, bg=C['bg'], insertbackground=C['text']
                  ).grid(row=2, column=1, padx=(0,3), pady=(0,8), ipady=4, sticky='w')
-        tk.Label(cfg, text='본문 맨 위에 굵게 삽입 · {사건번호} {날짜} {범죄명} 쓰면 글마다 자동 입력', font=(F, 8),
-                 bg=C['white'], fg='#94a3b8').grid(row=2, column=2, columnspan=6, padx=(6,6), pady=(0,8), sticky='w')
 
 
         inp = tk.Frame(self.root, bg=C['white'],
@@ -295,9 +291,6 @@ class OneNoteExporterGUI:
         tk.Label(inp_top, text='Claude 응답 붙여넣기',
                  font=(F, 9, 'bold'), bg=C['bg'], fg=C['subtext']
                  ).pack(side=tk.LEFT, padx=12, pady=6)
-        tk.Label(inp_top, text='Ctrl+V 붙여넣기  →  F5 파싱',
-                 font=(F, 8), bg=C['bg'], fg='#94a3b8'
-                 ).pack(side=tk.RIGHT, padx=12)
 
         self.input_txt = scrolledtext.ScrolledText(
             inp, font=(F, 9), wrap=tk.WORD, bg=C['white'], fg=C['subtext'],
@@ -805,8 +798,6 @@ class OneNoteExporterGUI:
         self._segment(body, self.account_var, [('1', '계정 1'), ('2', '계정 2'),
                                                ('both', '1 + 2 동시')]
                       ).grid(row=2, column=1, sticky='w', pady=3)
-        tk.Label(body, text='동시: 두 계정이 사례를 나눠서 함께 작성', font=(F, 8),
-                 bg=C['white'], fg='#94a3b8').grid(row=2, column=2, sticky='w', padx=10)
         st = tk.Frame(body, bg=C['white'])
         st.grid(row=3, column=1, columnspan=2, sticky='w', pady=(2, 0))
         self.acc_status = {}
@@ -848,8 +839,6 @@ class OneNoteExporterGUI:
                  ).grid(row=1, column=2, sticky='w', padx=(14, 6))
         tk.Entry(ob, textvariable=self.keyword_var, font=(F, 9), width=20, relief=tk.FLAT,
                  bg=C['bg'], insertbackground=C['text']).grid(row=1, column=3, sticky='w', ipady=4)
-        tk.Label(ob, text='{사건번호} {날짜} {범죄명} {결과2} → 글마다 자동 입력', font=(F, 8),
-                 bg=C['white'], fg='#94a3b8').grid(row=1, column=4, sticky='w', padx=10)
         tk.Label(ob, text='하단 문구', font=(F, 9), bg=C['white'], fg=C['subtext'], width=7,
                  anchor='nw').grid(row=2, column=0, sticky='nw', pady=(6, 0))
         pf = tk.Frame(ob, bg=C['white'])
@@ -1072,7 +1061,7 @@ class OneNoteExporterGUI:
         self._small_btn(b, '토큰 발급 창 열기', open_setup).grid(row=1, column=0, sticky='w')
         tk.Label(b, text=f'브라우저에서 계정 {n}로 로그인 → 승인\n'
                          '(다른 계정으로 로그인돼 있으면 검은 창의 주소를 시크릿 창에 붙여넣기)',
-                 font=(F, 8), bg=C['white'], fg='#94a3b8', justify='left'
+                 font=(F, 9), bg=C['white'], fg=C['subtext'], justify='left'
                  ).grid(row=2, column=0, columnspan=3, sticky='w', pady=(4, 0))
         step(3, '② 검은 창에 나온 sk-ant-oat… 토큰을 복사해서 붙여넣기')
         ent = tk.Entry(b, font=(F, 9), width=40, relief=tk.FLAT, bg=C['bg'], show='•')
@@ -1821,7 +1810,7 @@ class OneNoteExporterGUI:
         w.transient(self.root)
         top = self._card(w, '링크 기록')
         bar = tk.Frame(top, bg=C['white']); bar.pack(fill=tk.X, padx=12, pady=8)
-        tk.Label(bar, text='섹션', font=(F, 9), bg=C['white'], fg=C['subtext']).pack(side=tk.LEFT)
+        tk.Label(bar, text='섹션', font=(F, 9), bg=C['white'], fg=C['subtext'], width=9, anchor='w').pack(side=tk.LEFT)
         sec_var = tk.StringVar(value=self.section_var.get() if self.section_var.get() in self._section_map
                                else (next(iter(self._section_map), '')))
         sec_dd = self._dropdown(bar, width=30, var=sec_var, command=lambda: load())
@@ -1836,7 +1825,7 @@ class OneNoteExporterGUI:
 
         # 기록 엑셀 형식 설정 (자동 저장)
         cfgr = tk.Frame(top, bg=C['white']); cfgr.pack(fill=tk.X, padx=12, pady=(0, 8))
-        tk.Label(cfgr, text='아이디', font=(F, 9), bg=C['white'], fg=C['subtext']).pack(side=tk.LEFT)
+        tk.Label(cfgr, text='아이디', font=(F, 9), bg=C['white'], fg=C['subtext'], width=9, anchor='w').pack(side=tk.LEFT)
         id_var = tk.StringVar(value=CONFIG.get('lawtalk_id', ''))
         tk.Entry(cfgr, textvariable=id_var, font=(F, 9), width=12, relief=tk.FLAT, bg=C['bg']
                  ).pack(side=tk.LEFT, padx=(6, 12), ipady=3)
@@ -1852,7 +1841,7 @@ class OneNoteExporterGUI:
         tk.Checkbutton(cfgr, text='OneNote 제목 정리', variable=dash_var, font=(F, 9), bg=C['white'],
                        activebackground=C['white'], selectcolor=C['white']).pack(side=tk.LEFT)
         dr = tk.Frame(top, bg=C['white']); dr.pack(fill=tk.X, padx=12, pady=(0, 8))
-        tk.Label(dr, text='날짜 없는 글에 넣을 날짜', font=(F, 9), bg=C['white'], fg=C['subtext']).pack(side=tk.LEFT)
+        tk.Label(dr, text='날짜 없는 글', font=(F, 9), bg=C['white'], fg=C['subtext'], width=9, anchor='w').pack(side=tk.LEFT)
         _now = datetime.now()
         date_var = tk.StringVar(value=f'{_now.month}/{_now.day}')
         tk.Entry(dr, textvariable=date_var, font=(F, 9), width=8, relief=tk.FLAT, bg=C['bg'], justify='center'
@@ -1873,7 +1862,7 @@ class OneNoteExporterGUI:
                                                filetypes=[('엑셀', '*.xlsx')], confirmoverwrite=False)
             if pth:
                 xl_var.set(pth); xl_lbl.config(text=os.path.basename(pth))
-        tk.Label(cfgr, text='기록 엑셀', font=(F, 9), bg=C['white'], fg=C['subtext']).pack(side=tk.LEFT)
+        tk.Label(cfgr, text='기록 엑셀', font=(F, 9), bg=C['white'], fg=C['subtext'], width=9, anchor='w').pack(side=tk.LEFT)
         xl_lbl = tk.Label(cfgr, text=os.path.basename(xl_var.get()), font=(F, 9), bg=C['white'], fg=C['text'])
         xl_lbl.pack(side=tk.LEFT, padx=6)
         self._small_btn(cfgr, '바꾸기', pick_xl).pack(side=tk.LEFT)
@@ -2031,8 +2020,7 @@ class OneNoteExporterGUI:
         _btn(bf, '저장', save, bg=C['accent'], fs=10, px=24, py=6).pack(side=tk.RIGHT)
         tk.Button(bf, text='⬇ 링크 내려받기', command=export, font=(F, 9), bg=C['light'], relief=tk.FLAT,
                   padx=12, pady=5, cursor='hand2').pack(side=tk.LEFT)
-        tk.Button(bf, text='제목 일괄 변경', command=lambda: self._title_bulk(w, st, load), font=(F, 9),
-                  bg=C['light'], relief=tk.FLAT, padx=12, pady=5, cursor='hand2').pack(side=tk.LEFT, padx=6)
+
         tk.Button(bf, text='기록 엑셀 열기',
                   command=lambda: app_config.open_file(xl_var.get()) or
                   status.config(text='아직 기록이 없습니다.', fg=C['subtext']),
@@ -2212,41 +2200,39 @@ class OneNoteExporterGUI:
         top = self._card(w, '제목 일괄 변경' + (f'  ·  {section}' if section else ''))
         w.lift(); w.focus_force()
         mode = tk.StringVar(value='date')
-        r1 = tk.Frame(top, bg=C['white']); r1.pack(fill=tk.X, padx=12, pady=(8, 4))
-        tk.Radiobutton(r1, text='날짜 바꾸기', variable=mode, value='date', font=(F, 9), bg=C['white'],
-                       activebackground=C['white'], command=lambda: preview()).pack(side=tk.LEFT)
+        def lab(parent, text):
+            tk.Label(parent, text=text, font=(F, 9), bg=C['white'], fg=C['subtext'], width=6,
+                     anchor='w').pack(side=tk.LEFT)
+        def ent(parent, var, width):
+            tk.Entry(parent, textvariable=var, font=(F, 9), width=width, relief=tk.FLAT, bg=C['bg'],
+                     justify='center').pack(side=tk.LEFT, padx=(0, 4), ipady=3)
+        r0 = tk.Frame(top, bg=C['white']); r0.pack(fill=tk.X, padx=12, pady=(10, 6))
+        lab(r0, '방식')
+        def switch():
+            r1.pack_forget(); r2.pack_forget()
+            (r1 if mode.get() == 'date' else r2).pack(fill=tk.X, padx=12, pady=(0, 6), after=r0)
+            preview()
+        self._segment(r0, mode, [('date', '날짜 바꾸기'), ('text', '글자 바꾸기')], command=switch).pack(side=tk.LEFT)
         a_var, b_var = tk.StringVar(), tk.StringVar()
-        tk.Entry(r1, textvariable=a_var, font=(F, 9), width=10, relief=tk.FLAT, bg=C['bg'], justify='center'
-                 ).pack(side=tk.LEFT, padx=(8, 4), ipady=3)
-        tk.Label(r1, text='→', font=(F, 9), bg=C['white']).pack(side=tk.LEFT)
-        tk.Entry(r1, textvariable=b_var, font=(F, 9), width=10, relief=tk.FLAT, bg=C['bg'], justify='center'
-                 ).pack(side=tk.LEFT, padx=4, ipady=3)
-        tk.Label(r1, text='예) 11/25 → 11/26 (요일 자동) · 왼쪽을 비우면 날짜 있는 글 전부 표시', font=(F, 9),
-                 bg=C['white'], fg=C['subtext']).pack(side=tk.LEFT, padx=8)
-        r2 = tk.Frame(top, bg=C['white']); r2.pack(fill=tk.X, padx=12, pady=(0, 8))
-        tk.Radiobutton(r2, text='글자 바꾸기', variable=mode, value='text', font=(F, 9), bg=C['white'],
-                       activebackground=C['white'], command=lambda: preview()).pack(side=tk.LEFT)
+        r1 = tk.Frame(top, bg=C['white']); r1.pack(fill=tk.X, padx=12, pady=(0, 6))
+        lab(r1, '날짜'); ent(r1, a_var, 10)
+        tk.Label(r1, text='→', font=(F, 9), bg=C['white'], fg=C['subtext']).pack(side=tk.LEFT, padx=(0, 4))
+        ent(r1, b_var, 10)
         c_var, d_var = tk.StringVar(), tk.StringVar()
-        tk.Entry(r2, textvariable=c_var, font=(F, 9), width=18, relief=tk.FLAT, bg=C['bg']
-                 ).pack(side=tk.LEFT, padx=(8, 4), ipady=3)
-        tk.Label(r2, text='→', font=(F, 9), bg=C['white']).pack(side=tk.LEFT)
-        tk.Entry(r2, textvariable=d_var, font=(F, 9), width=18, relief=tk.FLAT, bg=C['bg']
-                 ).pack(side=tk.LEFT, padx=4, ipady=3)
-        rp = tk.Frame(top, bg=C['white']); rp.pack(fill=tk.X, padx=12, pady=(0, 6))
-        tk.Label(rp, text='기간', font=(F, 9), bg=C['white'], fg=C['subtext']).pack(side=tk.LEFT)
+        r2 = tk.Frame(top, bg=C['white'])
+        lab(r2, '글자'); ent(r2, c_var, 20)
+        tk.Label(r2, text='→', font=(F, 9), bg=C['white'], fg=C['subtext']).pack(side=tk.LEFT, padx=(0, 4))
+        ent(r2, d_var, 20)
         pa_var, pb_var = tk.StringVar(), tk.StringVar()
-        tk.Entry(rp, textvariable=pa_var, font=(F, 9), width=8, relief=tk.FLAT, bg=C['bg'], justify='center'
-                 ).pack(side=tk.LEFT, padx=(6, 4), ipady=3)
-        tk.Label(rp, text='~', font=(F, 9), bg=C['white']).pack(side=tk.LEFT)
-        tk.Entry(rp, textvariable=pb_var, font=(F, 9), width=8, relief=tk.FLAT, bg=C['bg'], justify='center'
-                 ).pack(side=tk.LEFT, padx=4, ipady=3)
-        tk.Label(rp, text='(제목 날짜 기준, 비우면 전체)', font=(F, 9), bg=C['white'], fg=C['subtext']
-                 ).pack(side=tk.LEFT, padx=6)
-        r3 = tk.Frame(top, bg=C['white']); r3.pack(fill=tk.X, padx=12, pady=(0, 8))
-        tk.Label(r3, text='찾기', font=(F, 9), bg=C['white'], fg=C['subtext']).pack(side=tk.LEFT)
+        rp = tk.Frame(top, bg=C['white']); rp.pack(fill=tk.X, padx=12, pady=(0, 6))
+        lab(rp, '기간'); ent(rp, pa_var, 10)
+        tk.Label(rp, text='~', font=(F, 9), bg=C['white'], fg=C['subtext']).pack(side=tk.LEFT, padx=(0, 4))
+        ent(rp, pb_var, 10)
         f_var = tk.StringVar()
+        r3 = tk.Frame(top, bg=C['white']); r3.pack(fill=tk.X, padx=12, pady=(0, 10))
+        lab(r3, '찾기')
         tk.Entry(r3, textvariable=f_var, font=(F, 9), width=24, relief=tk.FLAT, bg=C['bg']
-                 ).pack(side=tk.LEFT, padx=6, ipady=3)
+                 ).pack(side=tk.LEFT, ipady=3)
         self._small_btn(r3, '전체 해제', lambda: set_all(False)).pack(side=tk.RIGHT)
         self._small_btn(r3, '전체 선택', lambda: set_all(True)).pack(side=tk.RIGHT, padx=4)
         # 체크 목록 (바꿀 것만 골라서)
@@ -2331,7 +2317,7 @@ class OneNoteExporterGUI:
                 plan.append((pg, nt, v))
             cv.yview_moveto(0)
             if hint:
-                status.config(text=hint, fg=C['red'])
+                status.config(text=hint, fg=C['red'] if '확인' in hint else C['subtext'])
             elif not plan:
                 status.config(text='바꿀 수 있는 제목이 없습니다.', fg=C['subtext'])
             else:
@@ -2468,8 +2454,6 @@ class OneNoteExporterGUI:
         hh.pack(side=tk.LEFT, ipady=3)
         tk.Label(tf, text=':', bg=C['white']).pack(side=tk.LEFT, padx=2)
         mm.pack(side=tk.LEFT, ipady=3)
-        tk.Label(tf, text='  (24시간, 지난 시간이면 내일)', font=(F, 8), bg=C['white'],
-                 fg='#94a3b8').pack(side=tk.LEFT)
 
         tk.Label(b, text='무엇을', font=(F, 9), bg=C['white'], fg=C['subtext'], width=9,
                  anchor='w').grid(row=1, column=0, sticky='nw', pady=4)
@@ -2486,11 +2470,6 @@ class OneNoteExporterGUI:
         tk.Label(af, text='건', font=(F, 9), bg=C['white']).pack(side=tk.LEFT, padx=(2, 0))
         tk.Radiobutton(mf, text='지금 체크해 둔 사례 / 입력한 내용', variable=mode, value='now',
                        font=(F, 9), bg=C['white'], activebackground=C['white']).pack(anchor='w')
-        tk.Label(b, text='· 지금 화면의 프로젝트·계정·OneNote 설정 그대로 실행합니다\n'
-                         '· 매크로를 켜 둔 채로 두세요. 예약~작업 끝까지 PC가 절전 모드로 가지 않게 합니다\n'
-                         '· "한도에 걸리면 기다렸다 이어 쓰기"를 켜 두면 밤새 이어서 씁니다',
-                 font=(F, 8), bg=C['white'], fg='#94a3b8', justify='left'
-                 ).grid(row=2, column=0, columnspan=2, sticky='w', pady=(8, 0))
 
         def ok():
             try:
@@ -2715,10 +2694,6 @@ class OneNoteExporterGUI:
                 tk.Label(panel, text=f"  · {'메인 지침' if fn == proj.MAIN_GUIDE else '참고'}  "
                                      f"{proj.file_title(f, 50)}", font=(F, 9), bg=C['white'],
                          fg=C['text']).pack(anchor='w', pady=1)
-            tk.Label(panel, text='\n· 메인 지침을 새 버전으로 바꾸려면 왼쪽에서 "메인 지침"을 고르고 [복사해 둔 내용으로 전체 바꾸기]\n'
-                                 '· 참고 파일(세부지침 등)은 아래 [+ 파일] 또는 [가져오기]\n'
-                                 '· 이 지침으로 원고를 쓰려면 AI 원고 생성 창의 프로젝트에서 이 이름을 고르세요',
-                     font=(F, 8), bg=C['white'], fg='#94a3b8', justify='left').pack(anchor='w')
 
         # 파일 편집
         def show_file(p, fn):
@@ -2945,8 +2920,6 @@ class OneNoteExporterGUI:
         for t, cmd in [('+ 새 지침', new_guide), ('+ 파일', new_file), ('가져오기', import_files)]:
             self._small_btn(lbtn, t, cmd).pack(side=tk.LEFT, padx=(0, 4))
         self._small_btn(lbtn2, '삭제', delete_item).pack(side=tk.LEFT)
-        tk.Label(lbtn2, text='고른 항목(지침 또는 파일)을 삭제', font=(F, 8), bg=C['white'],
-                 fg='#94a3b8').pack(side=tk.LEFT, padx=6)
 
         def close():
             save_cur(); w.destroy()
@@ -2997,20 +2970,14 @@ class OneNoteExporterGUI:
             entries[key] = e
 
         field('모델', 'claude_model')
-        tk.Label(body, text='비우면 기본값 · 예) sonnet / opus', font=(F, 8), bg=C['white'],
-                 fg='#94a3b8').pack(anchor='w', padx=(88, 0))
         field('실행 파일 경로', 'claude_cli_path')
-        tk.Label(body, text='비우면 자동으로 찾음', font=(F, 8), bg=C['white'],
-                 fg='#94a3b8').pack(anchor='w', padx=(88, 0))
         field('최대 대기(분)', 'claude_timeout_min', width=6)
 
         irow = tk.Frame(body, bg=C['white'])
-        irow.pack(fill=tk.X, pady=(8, 0))
-        tk.Label(irow, text='Claude Code가 없는 PC', font=(F, 8), bg=C['white'],
-                 fg='#94a3b8', width=16, anchor='w').pack(side=tk.LEFT)
+        irow.pack(fill=tk.X, pady=(6, 0))
+        tk.Label(irow, text='설치', font=(F, 9), bg=C['white'], fg=C['subtext'],
+                 width=12, anchor='w').pack(side=tk.LEFT)
         self._small_btn(irow, 'Claude Code 설치하기', self._install_claude).pack(side=tk.LEFT)
-        tk.Label(body, text='계정 로그인·확인은 AI 원고 생성 창에서 합니다', font=(F, 8),
-                 bg=C['white'], fg='#94a3b8').pack(anchor='w', pady=(6, 0))
 
         def apply_entries():
             CONFIG['claude_model'] = entries['claude_model'].get().strip()
@@ -3034,7 +3001,8 @@ class OneNoteExporterGUI:
             self._fill_cases()
             win.destroy()
 
-        _btn(win, '저장', save, bg=C['accent'], fs=10, px=28, py=7).pack(pady=12)
+        bf = tk.Frame(win, bg=C['bg']); bf.pack(fill=tk.X, padx=12, pady=10)
+        _btn(bf, '저장', save, bg=C['accent'], fs=10, px=24, py=6).pack(side=tk.RIGHT)
 
 
 def run(root=None, input_file=''):

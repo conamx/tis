@@ -39,9 +39,12 @@ Name: "installclaude"; Description: "Claude Code 설치 (AI 원고 생성에 필
 
 [Files]
 ; exe 하나만 설치 (기본 지침 projects 는 exe 안에 들어 있고 처음 실행할 때 옆에 풀림)
-; config.json(토큰) · 사용기록 · 업로드기록 · logs · output 은 설치 파일에 절대 넣지 않음
+; 개인 config.json · 사용기록 · 업로드기록 · logs · output 은 넣지 않음 (계정 토큰만 shared_tokens.json 으로)
 Source: "dist\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "README.md"; DestDir: "{app}"; DestName: "사용설명서.md"; Flags: ignoreversion
+#if FileExists(AddBackslash(SourcePath) + "installer\shared_tokens.json")
+Source: "installer\shared_tokens.json"; DestDir: "{app}"; Flags: ignoreversion
+#endif
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
