@@ -156,7 +156,11 @@ def title_date(title, today=None):
 def parse_date_label(text, today=None):
     """'11/25', '11/25 수', '11.25' 같은 입력 → '11/25 수' (요일 자동). 잘못된 입력이면 ''"""
     t = (text or '').strip().replace('.', '/').replace('-', '/')
-    return title_date(t + ' [', today)
+    lab = title_date(t + ' [', today)
+    m = re.match(r'\s*(\d{1,2})\s*/\s*(\d{1,2})', t)
+    if lab and m and ' ' in lab:               # 입력한 모양 그대로 (12/01 → '12/01 화', 12/1 → '12/1 화')
+        lab = f'{m.group(1)}/{m.group(2)} ' + lab.split(' ', 1)[1]
+    return lab
 
 
 def upload_title(title, date_label):

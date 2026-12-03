@@ -356,7 +356,8 @@ class OneNoteExporterGUI:
         for t, cmd in [('✓ 전체', self._sel_all),
                         ('✗ 해제',  self._desel),
                         ('🗑 삭제',  self._delete),
-                        ('🔗 링크 기록', self._link_dialog)]:
+                        ('🔗 링크 기록', self._link_dialog),
+                        ('✏ 제목 일괄 변경', self._title_bulk_main)]:
             tk.Button(lst_bot, text=t, command=cmd,
                       font=(F, 9), bg=C['light'], fg=C['text'],
                       relief=tk.FLAT, padx=12, pady=5, cursor='hand2'
@@ -2174,6 +2175,30 @@ class OneNoteExporterGUI:
         status.pack(side=tk.BOTTOM, anchor='w', padx=14, before=lf)
         show()
 
+    def _title_bulk_main(self):
+        """메인 화면에서 바로: 지금 고른 섹션의 페이지를 읽어서 제목 일괄 변경 창을 연다"""
+        if not self.is_connected:
+            messagebox.showwarning('제목 일괄 변경', 'OneNote가 연결되어 있어야 합니다.'); return
+        sec = self._section_map.get(self.section_var.get())
+        if not sec:
+            messagebox.showwarning('제목 일괄 변경', '위에서 OneNote 섹션을 먼저 고르세요.'); return
+        st = {'pages': []}
+        self._log(f'제목 일괄 변경 — {self.section_var.get()} 페이지 읽는 중…')
+        def load_pages(then=None):
+            def work():
+                try:
+                    pages = self.onenote.list_pages(sec.id)
+                except Exception as ex:
+                    msg = str(ex)[:80]
+                    self._ui(lambda: self._log(f'페이지 읽기 실패: {msg}', 'err')); return
+                def done():
+                    st['pages'][:] = pages
+                    if then:
+                        then()
+                self._ui(done)
+            threading.Thread(target=work, daemon=True).start()
+        load_pages(lambda: self._title_bulk(self.root, st, lambda: load_pages()))
+
     def _title_bulk(self, parent, st, reload):
         """섹션 페이지 제목 일괄 변경: 날짜 바꾸기(11/25 → 11/26 목) 또는 글자 바꾸기"""
         if not st['pages']:
@@ -2202,6 +2227,16 @@ class OneNoteExporterGUI:
         tk.Label(r2, text='→', font=(F, 9), bg=C['white']).pack(side=tk.LEFT)
         tk.Entry(r2, textvariable=d_var, font=(F, 9), width=18, relief=tk.FLAT, bg=C['bg']
                  ).pack(side=tk.LEFT, padx=4, ipady=3)
+        rp = tk.Frame(top, bg=C['white']); rp.pack(fill=tk.X, padx=12, pady=(0, 6))
+        tk.Label(rp, text='기간', font=(F, 9), bg=C['white'], fg=C['subtext']).pack(side=tk.LEFT)
+        pa_var, pb_var = tk.StringVar(), tk.StringVar()
+        tk.Entry(rp, textvariable=pa_var, font=(F, 9), width=8, relief=tk.FLAT, bg=C['bg'], justify='center'
+                 ).pack(side=tk.LEFT, padx=(6, 4), ipady=3)
+        tk.Label(rp, text='~', font=(F, 9), bg=C['white']).pack(side=tk.LEFT)
+        tk.Entry(rp, textvariable=pb_var, font=(F, 9), width=8, relief=tk.FLAT, bg=C['bg'], justify='center'
+                 ).pack(side=tk.LEFT, padx=4, ipady=3)
+        tk.Label(rp, text='(제목 날짜 기준, 비우면 전체)', font=(F, 9), bg=C['white'], fg=C['subtext']
+                 ).pack(side=tk.LEFT, padx=6)
         r3 = tk.Frame(top, bg=C['white']); r3.pack(fill=tk.X, padx=12, pady=(0, 8))
         tk.Label(r3, text='찾기', font=(F, 9), bg=C['white'], fg=C['subtext']).pack(side=tk.LEFT)
         f_var = tk.StringVar()
@@ -2261,6 +2296,18 @@ class OneNoteExporterGUI:
             fq = f_var.get().strip()
             if fq:
                 cands = [(pg, nt) for pg, nt in cands if fq in pg['title'] or fq in pg.get('case_no', '')]
+            pa, pb = pa_var.get().strip(), pb_var.get().strip()
+            da = excel_source.label_to_date(pa) if pa else None
+            db = excel_source.label_to_date(pb) if pb else None
+            if (pa and not da) or (pb and not db):
+                hint = hint or '기간 형식을 확인하세요 (예: 11/30 ~ 11/30).'
+            elif da or db:
+                if da and db and da > db:
+                    da, db = db, da
+                def in_range(pg):
+                    d = excel_source.page_date(pg['title'], pg.get('time', ''))[0]
+                    return d and not (da and d < da) and not (db and d > db)
+                cands = [(pg, nt) for pg, nt in cands if in_range(pg)]
             for c in inner.winfo_children():
                 c.destroy()
             for pg, nt in cands:
@@ -2284,7 +2331,7 @@ class OneNoteExporterGUI:
             else:
                 count()
 
-        for v in (a_var, b_var, c_var, d_var, f_var):
+        for v in (a_var, b_var, c_var, d_var, f_var, pa_var, pb_var):
             v.trace_add('write', preview)
 
         def apply():
