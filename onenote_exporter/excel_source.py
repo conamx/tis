@@ -205,6 +205,36 @@ def page_time_label(iso):
     return f'{d.month}/{d.day} {_WEEK[d.weekday()]}'
 
 
+def label_to_date(label, ref=None):
+    """'11/25 수' → datetime (연도는 ref 기준, ref보다 한 달 넘게 미래면 작년). 못 읽으면 None"""
+    m = _DATE_RE.search(label or '')
+    if not m:
+        return None
+    ref = ref or datetime.now()
+    try:
+        d = datetime(ref.year, int(m.group(1)), int(m.group(2)))
+    except ValueError:
+        return None
+    if (d - ref).days > 31:
+        d = d.replace(year=d.year - 1)
+    return d
+
+
+def page_date(title, iso=''):
+    """페이지 날짜: 제목에 적힌 날짜(연도는 페이지 만든 날 기준), 없으면 만든 날. (datetime 또는 None, 표시용 글자)"""
+    ref = None
+    m = re.match(r'(\d{4})-(\d{2})-(\d{2})', iso or '')
+    if m:
+        try:
+            ref = datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            ref = None
+    lab = title_date(title, ref)
+    if lab:
+        return label_to_date(lab, ref), lab
+    return ref, page_time_label(iso)
+
+
 def clean_title(title, exclude=(), strip_result=False):
     """기록용 제목: 첫 '[' 부터 시작, 뺄 단어 제거, (선택) 끝의 결과 괄호 제거"""
     t = re.sub(r'^\s*[ㅡ—–\-]+\s*', '', title or '')

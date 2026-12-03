@@ -5,7 +5,7 @@ import os
 import re
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from parser import ArticleParser
 import onenote_com
 from onenote_com import OneNoteManager, SectionInfo
@@ -2024,31 +2024,7 @@ class OneNoteExporterGUI:
             threading.Thread(target=work, daemon=True).start()
 
         def export():
-            """이미 링크가 들어간 글(숨긴 글 포함)을 엑셀로 내려받기 — 같은 url은 건너뜀"""
-            linked = [p for p in st['pages'] if p['link']]
-            if not linked:
-                status.config(text='이 섹션에는 링크가 들어간 글이 없습니다.', fg=C['subtext']); return
-            now = datetime.now()
-            pth = filedialog.asksaveasfilename(
-                parent=w, title='링크를 내려받을 엑셀 (기존 파일이면 없는 것만 이어서 추가)',
-                defaultextension='.xlsx', initialdir=os.path.dirname(os.path.abspath(xl_var.get())),
-                initialfile=f'링크목록_{now:%Y%m%d}.xlsx', filetypes=[('엑셀', '*.xlsx')], confirmoverwrite=False)
-            if not pth:
-                return
-            data = [{'날짜': excel_source.title_date(p['title']) or excel_source.page_time_label(p['time']),
-                     '아이디': id_var.get().strip(), '사건번호': p['case_no'], 'url': p['link'],
-                     '제목': excel_source.clean_title(p['title'], (), strip_var.get())} for p in linked]
-            try:
-                n = excel_source.record_upload(pth, data)
-            except PermissionError:
-                messagebox.showerror('링크 내려받기', f'{os.path.basename(pth)} 가 열려 있습니다. 닫고 다시 하세요.', parent=w)
-                return
-            except Exception as ex:
-                messagebox.showerror('링크 내려받기', f'저장 실패: {ex}', parent=w); return
-            msg = f'링크 {len(linked)}개 중 {n}개를 {os.path.basename(pth)}에 저장 (나머지는 이미 있음)'
-            status.config(text=msg, fg=C['green']); self._log(msg, 'ok')
-            if messagebox.askyesno('링크 내려받기', msg + '\n\n파일을 열까요?', parent=w):
-                app_config.open_file(pth)
+            self._link_export(w, st, id_var.get().strip(), strip_var.get(), xl_var.get())
 
         bf = tk.Frame(w, bg=C['bg']); bf.pack(fill=tk.X, padx=12, pady=10, side=tk.BOTTOM, before=lc)
         _btn(bf, '저장', save, bg=C['accent'], fs=10, px=24, py=6).pack(side=tk.RIGHT)
@@ -2062,6 +2038,141 @@ class OneNoteExporterGUI:
                   font=(F, 9), bg=C['light'], relief=tk.FLAT, padx=12, pady=5, cursor='hand2').pack(side=tk.RIGHT, padx=6)
         status.pack(side=tk.BOTTOM, anchor='w', padx=14, before=lc)
         load()
+
+    def _link_export(self, parent, st, user_id, strip_result, xl_path):
+        """이미 링크가 들어간 글 중 원하는 것만(체크·기간·찾기) 골라 엑셀로 내려받기"""
+        linked = []
+        for pg in st['pages']:
+            if pg['link']:
+                d, lab = excel_source.page_date(pg['title'], pg['time'])
+                linked.append((pg, d, lab))
+        if not linked:
+            messagebox.showinfo('링크 내려받기', '이 섹션에는 링크가 들어간 글이 없습니다.', parent=parent); return
+        w = tk.Toplevel(parent)
+        w.title('링크 내려받기'); w.geometry('900x600'); w.configure(bg=C['bg']); w.transient(parent)
+        top = self._card(w, '링크 내려받기')
+        r1 = tk.Frame(top, bg=C['white']); r1.pack(fill=tk.X, padx=12, pady=(8, 4))
+        tk.Label(r1, text='기간', font=(F, 9), bg=C['white'], fg=C['subtext']).pack(side=tk.LEFT)
+        a_var, b_var = tk.StringVar(), tk.StringVar()
+        tk.Entry(r1, textvariable=a_var, font=(F, 9), width=8, relief=tk.FLAT, bg=C['bg'], justify='center'
+                 ).pack(side=tk.LEFT, padx=(6, 4), ipady=3)
+        tk.Label(r1, text='~', font=(F, 9), bg=C['white']).pack(side=tk.LEFT)
+        tk.Entry(r1, textvariable=b_var, font=(F, 9), width=8, relief=tk.FLAT, bg=C['bg'], justify='center'
+                 ).pack(side=tk.LEFT, padx=4, ipady=3)
+        today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        def md(d): return f'{d.month}/{d.day}'
+        def quick(a, b):
+            a_var.set(md(a) if a else ''); b_var.set(md(b) if b else '')
+        mon = today - timedelta(days=today.weekday())
+        first = today.replace(day=1)
+        prev_last = first - timedelta(days=1)
+        for t, rng in (('오늘', (today, today)), ('이번 주', (mon, today)), ('지난주', (mon - timedelta(7), mon - timedelta(1))),
+                       ('이번 달', (first, today)), ('지난달', (prev_last.replace(day=1), prev_last)), ('전체', (None, None))):
+            self._small_btn(r1, t, lambda rng=rng: quick(*rng)).pack(side=tk.LEFT, padx=(6 if t == '오늘' else 2, 0))
+        r2 = tk.Frame(top, bg=C['white']); r2.pack(fill=tk.X, padx=12, pady=(0, 8))
+        tk.Label(r2, text='찾기', font=(F, 9), bg=C['white'], fg=C['subtext']).pack(side=tk.LEFT)
+        f_var = tk.StringVar()
+        tk.Entry(r2, textvariable=f_var, font=(F, 9), width=24, relief=tk.FLAT, bg=C['bg']
+                 ).pack(side=tk.LEFT, padx=6, ipady=3)
+        self._small_btn(r2, '전체 해제', lambda: set_all(False)).pack(side=tk.RIGHT)
+        self._small_btn(r2, '보이는 것 전체 선택', lambda: set_all(True)).pack(side=tk.RIGHT, padx=4)
+
+        lf = tk.Frame(w, bg=C['white'], highlightbackground=C['light'], highlightthickness=1)
+        lf.pack(fill=tk.BOTH, expand=True, padx=12, pady=8)
+        hdr = tk.Frame(lf, bg=C['bg']); hdr.pack(fill=tk.X, padx=1, pady=1)
+        for t, wd in (('', 3), ('날짜', 8), ('사건번호', 12), ('제목', 50), ('링크', 22)):
+            tk.Label(hdr, text=t, font=(F, 9, 'bold'), bg=C['bg'], fg=C['subtext'], width=wd, anchor='w'
+                     ).pack(side=tk.LEFT, padx=(6, 0), pady=4)
+        wrap = tk.Frame(lf, bg=C['white']); wrap.pack(fill=tk.BOTH, expand=True)
+        sb = tk.Scrollbar(wrap); sb.pack(side=tk.RIGHT, fill=tk.Y)
+        cv = tk.Canvas(wrap, bg=C['white'], highlightthickness=0, yscrollcommand=sb.set)
+        cv.pack(side=tk.LEFT, fill=tk.BOTH, expand=True); sb.config(command=cv.yview)
+        inner = tk.Frame(cv, bg=C['white'])
+        cv.create_window((0, 0), window=inner, anchor='nw')
+        inner.bind('<Configure>', lambda e: cv.config(scrollregion=cv.bbox('all')))
+        wheel = lambda e: cv.yview_scroll(-1 * (e.delta // 120), 'units')
+        cv.bind('<Enter>', lambda e: cv.bind_all('<MouseWheel>', wheel))
+        cv.bind('<Leave>', lambda e: cv.unbind_all('<MouseWheel>'))
+        status = tk.Label(w, text='', font=(F, 9), bg=C['bg'], fg=C['subtext'])
+        shown = []                 # 지금 보이는 [(pg, 날짜글자, 체크 변수)]
+        checked = set()            # 체크한 페이지 ID (기간·찾기를 바꿔도 유지)
+
+        def count():
+            status.config(text=f'보이는 글 {len(shown)}개 · 선택 {len(checked)}개 (전체 링크 {len(linked)}개) '
+                               f'— 체크한 것만 저장합니다.', fg=C['text'])
+
+        def set_all(on):
+            for pg, _, v in shown:
+                v.set(on); (checked.add if on else checked.discard)(pg['id'])
+            count()
+
+        def show(*_):
+            for c in inner.winfo_children():
+                c.destroy()
+            shown.clear()
+            a_t, b_t = a_var.get().strip(), b_var.get().strip()
+            da = excel_source.label_to_date(a_t) if a_t else None
+            db = excel_source.label_to_date(b_t) if b_t else None
+            if (a_t and not da) or (b_t and not db):
+                status.config(text='기간 형식을 확인하세요 (예: 11/1 ~ 11/30).', fg=C['red']); return
+            if da and db and da > db:
+                da, db = db, da
+            q = f_var.get().strip()
+            for pg, d, lab in linked:
+                if (da or db) and not d:
+                    continue
+                if da and d < da or db and d > db:
+                    continue
+                if q and q not in pg['title'] and q not in pg['case_no'] and q not in pg['link']:
+                    continue
+                v = tk.BooleanVar(value=pg['id'] in checked)
+                def tog(v=v, pid=pg['id']):
+                    (checked.add if v.get() else checked.discard)(pid); count()
+                r = tk.Frame(inner, bg=C['white']); r.pack(fill=tk.X, pady=1)
+                tk.Checkbutton(r, variable=v, command=tog, bg=C['white'], activebackground=C['white'],
+                               selectcolor=C['white']).pack(side=tk.LEFT, padx=(4, 0))
+                t = pg['title']
+                for txt, wd in ((lab or '-', 8), (pg['case_no'] or '-', 12),
+                                (t[:48] + ('…' if len(t) > 48 else ''), 50), (pg['link'][-26:], 22)):
+                    tk.Label(r, text=txt, font=(F, 9), bg=C['white'], width=wd, anchor='w'
+                             ).pack(side=tk.LEFT, padx=(6, 0))
+                shown.append((pg, lab, v))
+            cv.yview_moveto(0)
+            count()
+
+        for v in (a_var, b_var, f_var):
+            v.trace_add('write', show)
+
+        def save():
+            sel = [(pg, lab) for pg, _, lab in linked if pg['id'] in checked]
+            if not sel:
+                status.config(text='내려받을 글을 체크하세요.', fg=C['red']); return
+            pth = filedialog.asksaveasfilename(
+                parent=w, title='저장할 엑셀 (새 이름 = 새 파일, 기존 파일 = 없는 것만 이어서 추가)',
+                defaultextension='.xlsx', initialdir=os.path.dirname(os.path.abspath(xl_path)),
+                initialfile=f'링크목록_{datetime.now():%Y%m%d}.xlsx', filetypes=[('엑셀', '*.xlsx')],
+                confirmoverwrite=False)
+            if not pth:
+                return
+            data = [{'날짜': lab, '아이디': user_id, '사건번호': pg['case_no'], 'url': pg['link'],
+                     '제목': excel_source.clean_title(pg['title'], (), strip_result)} for pg, lab in sel]
+            try:
+                n = excel_source.record_upload(pth, data)
+            except PermissionError:
+                messagebox.showerror('링크 내려받기', f'{os.path.basename(pth)} 가 열려 있습니다. 닫고 다시 하세요.', parent=w)
+                return
+            except Exception as ex:
+                messagebox.showerror('링크 내려받기', f'저장 실패: {ex}', parent=w); return
+            msg = f'선택한 {len(sel)}개 중 {n}개를 {os.path.basename(pth)}에 저장' + \
+                  (f' ({len(sel) - n}개는 이미 있음)' if n < len(sel) else '')
+            status.config(text=msg, fg=C['green']); self._log(msg, 'ok')
+            if messagebox.askyesno('링크 내려받기', msg + '\n\n파일을 열까요?', parent=w):
+                app_config.open_file(pth)
+
+        bf = tk.Frame(w, bg=C['bg']); bf.pack(fill=tk.X, padx=12, pady=10, side=tk.BOTTOM, before=lf)
+        _btn(bf, '엑셀로 저장', save, bg=C['accent'], fs=10, px=24, py=6).pack(side=tk.RIGHT)
+        status.pack(side=tk.BOTTOM, anchor='w', padx=14, before=lf)
+        show()
 
     def _title_bulk(self, parent, st, reload):
         """섹션 페이지 제목 일괄 변경: 날짜 바꾸기(11/25 → 11/26 목) 또는 글자 바꾸기"""
