@@ -155,6 +155,7 @@ def _write_log_file(msg, level='inf'):
 
 
 LIMIT_MAX_WAIT_H = 8 * 24   # 한도가 풀릴 때까지 최대 기다리는 시간 (7일 한도도 기다렸다가 이어서)
+CONTINUE_SEC = 60   # 계속 돌리기: 한 묶음 끝나고 다음 묶음 시작까지
 LIMIT_GRACE = 60   # 한도 초기화 시각 + 1분 뒤에 다시 시작
 RETRY_DELAYS = (60, 300, 900)   # 한도가 아닌 실패(네트워크·서버 혼잡·시간 초과): 1분 → 5분 → 15분 뒤 다시
 SCHEDULE_RETRY_SEC = 300        # 예약 시작 실패 시 다시 시도 간격
@@ -212,6 +213,7 @@ class OneNoteExporterGUI:
         self._pending_section = None
         self._loaded_project  = None
         self.schedule     = None    # 예약 실행 정보
+        self.continuous   = None    # 계속 돌리기: 한 번에 가져올 안 쓴 사례 수 (끄면 None)
         self.failed_jobs  = []      # 마지막 작업에서 실패했거나 남은 사례
         self._auto_round  = 0       # 실패한 것 자동 다시 시도 횟수
         self._auto_retry_job = None
@@ -1505,6 +1507,8 @@ class OneNoteExporterGUI:
 
     def _stop_generate(self):
         self.gen_stop.set()
+        self.continuous = None   # 중지 = 계속 돌리기도 끝
+        self.sched_lbl.config(text='')
         self._ai_log_msg('중지 요청 — 진행 중인 건이 끝나면 멈춥니다', 'warn')
 
     def _ui(self, fn):
@@ -1815,8 +1819,14 @@ class OneNoteExporterGUI:
             for job in self.failed_jobs:
                 why = job[4] if len(job) > 4 else '계정이 멈춰서(한도·로그인) 못 씀'
                 self._ai_log_msg(f'  실패/남음: {job[0]}' + (f" ({job[2].key})" if job[2] else '') + f' — {why[:100]}', 'warn')
+            if self.continuous and not self.gen_stop.is_set():
+                # 계속 돌리기: 실패한 사례도 '안 쓴 사례'로 남아 있어 다음 묶음에서 다시 잡힘
+                n = self.continuous
+                self._ai_log_msg(f'🔁 계속 돌리기 — 1분 뒤 안 쓴 사례 {n}건 이어서 시작 (멈추려면 [중지] 또는 예약 취소)', 'inf')
+                _keep_awake(True)
+                self.root.after(CONTINUE_SEC * 1000, self._continue_next)
             # 실패가 있으면 20분 뒤 실패한 것만 자동으로 다시 (최대 2번) — 밤새 돌릴 때 멈추지 않게
-            if self.failed_jobs and not self.gen_stop.is_set() and self._auto_round < AUTO_RETRY_ROUNDS:
+            elif self.failed_jobs and not self.gen_stop.is_set() and self._auto_round < AUTO_RETRY_ROUNDS:
                 self._auto_round += 1
                 at = datetime.fromtimestamp(time.time() + AUTO_RETRY_SEC).strftime('%H:%M')
                 self._ai_log_msg(f'{at}에 실패한 {len(self.failed_jobs)}건을 자동으로 다시 시도합니다 '
@@ -1827,7 +1837,7 @@ class OneNoteExporterGUI:
             if hasattr(self, 'last_run_lbl') and self.last_run_lbl.winfo_exists():
                 self.last_run_lbl.config(text=f"마지막 작업: {st['start']:%m/%d %H:%M} · 성공 {ok} · 실패 {fail}",
                                          fg=C['green'] if not fail else C['orange'])
-        if not self.schedule:
+        if not self.schedule and not self.continuous:
             _keep_awake(False)
         self._prog_clear()
         if self.ai_win and self.ai_win.winfo_exists():
@@ -2520,8 +2530,14 @@ class OneNoteExporterGUI:
         tk.Label(af, text='건', font=(F, 9), bg=C['white']).pack(side=tk.LEFT, padx=(2, 0))
         tk.Radiobutton(mf, text='지금 체크해 둔 사례 / 입력한 내용', variable=mode, value='now',
                        font=(F, 9), bg=C['white'], activebackground=C['white']).pack(anchor='w')
+        rep_var = tk.BooleanVar(value=True)
+        tk.Label(b, text='반복', font=(F, 9), bg=C['white'], fg=C['subtext'], width=9,
+                 anchor='w').grid(row=2, column=0, sticky='nw', pady=4)
+        tk.Checkbutton(b, text='끝나면 안 쓴 사례로 계속 (한도면 기다렸다가, 사례가 다 떨어질 때까지)',
+                       variable=rep_var, font=(F, 9), bg=C['white'], activebackground=C['white'],
+                       selectcolor=C['white']).grid(row=2, column=1, sticky='w', pady=4)
 
-        def ok():
+        def ok(now_start=False):
             try:
                 h, m = int(hh.get()), int(mm.get())
                 assert 0 <= h < 24 and 0 <= m < 60
@@ -2533,8 +2549,13 @@ class OneNoteExporterGUI:
             now = datetime.now()
             at = now.replace(hour=h, minute=m, second=0, microsecond=0)
             if at <= now:
-                from datetime import timedelta
                 at += timedelta(days=1)
+            if now_start:
+                at = now
+            # 계속 돌리기: 안 쓴 사례만 · 한도 대기 켜기 (꺼져 있으면 같은 사례 반복·한도에서 멈춤)
+            self.continuous = n if (rep_var.get() and n) else None
+            if self.continuous:
+                self.unused_var.set(True); self.wait_limit_var.set(True)
             self._save_project_ui()
             self.schedule = {'at': at, 'auto_n': n}
             _keep_awake(True)
@@ -2548,12 +2569,27 @@ class OneNoteExporterGUI:
         bf = tk.Frame(w, bg=C['bg'])
         bf.pack(fill=tk.X, padx=12, pady=10)
         _btn(bf, '예약하기', ok, bg=C['accent'], fs=10, px=22, py=6).pack(side=tk.RIGHT)
+        tk.Button(bf, text='지금 바로 시작', command=lambda: ok(now_start=True), font=(F, 9), bg=C['light'],
+                  relief=tk.FLAT, padx=12, pady=5, cursor='hand2').pack(side=tk.RIGHT, padx=6)
         if self.schedule:
             tk.Button(bf, text='예약 취소', command=cancel, font=(F, 9), bg=C['light'],
                       relief=tk.FLAT, padx=12, pady=5).pack(side=tk.RIGHT, padx=6)
 
+    def _continue_next(self):
+        if not self.continuous or self.generating:
+            return
+        self._fill_cases()
+        if self.source_var.get() == 'excel' and not self.case_checks:
+            self._ai_log_msg('🔁 안 쓴 사례를 모두 썼습니다 — 계속 돌리기를 끝냅니다', 'ok')
+            self.continuous = None
+            self.sched_lbl.config(text='')
+            _keep_awake(False)
+            return
+        self._scheduled_start(self.continuous, 0)
+
     def _cancel_schedule(self):
         self.schedule = None
+        self.continuous = None
         if hasattr(self, 'sched_lbl') and self.sched_lbl.winfo_exists():
             self.sched_lbl.config(text='')
         if not self.generating:
@@ -2572,7 +2608,7 @@ class OneNoteExporterGUI:
             self.root.after(20000 if left > 60 else 1000, self._tick_schedule)
             return
         self.schedule = None
-        self.sched_lbl.config(text='')
+        self.sched_lbl.config(text='🔁 계속 돌리기 켜짐  ' if self.continuous else '')
         if self.ai_win:
             self.ai_win.deiconify()
         self._ai_log_msg('예약 시간 — 원고 생성 시작', 'ok')
