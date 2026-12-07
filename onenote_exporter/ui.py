@@ -1568,16 +1568,29 @@ class OneNoteExporterGUI:
             self._ui(lambda: self.prog_status.config(text=f'생성 {d}/{total}'))
 
         def progress_fn(key, tag, t0, total_n):
-            def on_progress(stage, txt):
+            def on_progress(stage, txt, info=None):
                 sec = int(time.time() - t0)
                 el = f'{sec // 60}분 {sec % 60:02d}초'
+                info = info or {}
+                idle, stall = info.get('idle', 0), info.get('stall', 0)
+                # 응답이 끊긴 상태면 언제 끊고 다시 시도하는지 보여줌 (무작정 기다리지 않게)
+                if stall and idle >= 60:
+                    tail = f'⚠ {idle // 60}분 {idle % 60:02d}초째 응답 없음 → {stall // 60}분 되면 끊고 다시 시도'
+                elif idle >= 15:
+                    tail = f'마지막 응답 {idle}초 전'
+                else:
+                    tail = '응답 받는 중'
+                lim = info.get('timeout')
+                cap = f' / 최대 {lim // 60}분' if lim else ''
                 if stage == 'think' or not txt:
-                    self._ui(lambda: self._prog_set(key, f'{tag}  ·  구상 중  ·  {el}', 0.02))
+                    th = f' (생각 {info["think"]:,}자)' if info.get('think') else ''
+                    msg = f'{tag}  ·  구상 중{th}  ·  {el}{cap}  ·  {tail}'
+                    self._ui(lambda: self._prog_set(key, msg, 0.02))
                     return
                 k = len(re.findall(r'(?m)^#[ \t]+\d+[ \t]*$', txt))
                 k = max(1, min(k, total_n))
                 head = f'원고 {k}/{total_n}편 작성 중' if total_n > 1 else '작성 중'
-                msg = f'{tag}  ·  {head}  ·  {len(txt):,}자  ·  {el}'
+                msg = f'{tag}  ·  {head}  ·  {len(txt):,}자  ·  {el}{cap}  ·  {tail}'
                 self._ui(lambda: self._prog_set(key, msg, (k - 0.5) / total_n))
             return on_progress
 

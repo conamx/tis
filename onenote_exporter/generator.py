@@ -14,7 +14,7 @@ import time
 from app_config import CONFIG, ACCOUNT2_DIR, account_dir
 
 
-STALL_SEC = 600   # Claude가 이 시간 동안 아무 출력도 없으면 멈춘 것으로 보고 끊음
+STALL_SEC = 300   # Claude가 이 시간 동안 아무 출력도 없으면 멈춘 것으로 보고 끊음 (정상일 땐 몇 초마다 뭔가 옴)
 
 
 class AIError(Exception):
@@ -320,6 +320,7 @@ def call_claude_cli(prompt, stop_flag=None, timeout=None, system_file=None,
         pass
 
     started = last_cb = last_line = time.time()
+    think_chars = 0
     text, result, stage, raw_tail, limit = [], None, 'think', [], {}
     while True:
         try:
@@ -353,6 +354,8 @@ def call_claude_cli(prompt, stop_flag=None, timeout=None, system_file=None,
                     if d.get('type') == 'text_delta':
                         text.append(d.get('text', ''))
                         stage = 'write'
+                    elif d.get('type') == 'thinking_delta':
+                        think_chars += len(d.get('thinking', ''))
             elif t == 'result':
                 result = ev
             elif t == 'rate_limit_event':
@@ -365,7 +368,9 @@ def call_claude_cli(prompt, stop_flag=None, timeout=None, system_file=None,
         if progress and time.time() - last_cb >= 1:
             last_cb = time.time()
             try:
-                progress(stage, ''.join(text))
+                progress(stage, ''.join(text), {'idle': int(time.time() - last_line), 'think': think_chars,
+                                                'stall': STALL_SEC, 'timeout': timeout,
+                                                'elapsed': int(time.time() - started)})
             except Exception:
                 pass
     proc.wait(timeout=10)
