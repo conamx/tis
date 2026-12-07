@@ -1451,11 +1451,12 @@ class OneNoteExporterGUI:
             return False
 
         acc = self.account_var.get()
-        if acc == 'both':   # 전체 동시: 계정 1·2 + 로그인돼 있으면 ChatGPT까지
-            accounts = [1, 2] + ([3] if generator.check_login(3)[0] else [])
+        if acc == 'both':   # 전체 동시: 계정 1·2 + ChatGPT(설치돼 있으면 항상 같이 시도)
+            accounts = [1, 2] + ([3] if generator.find_codex_cli() else [])
         else:
             accounts = [int(acc)]
-        bad = [n for n in accounts if not generator.check_login(n)[0]]
+        # 전체 동시에서 ChatGPT 로그인이 안 돼 있어도 Claude는 시작 (ChatGPT는 작업 중에 계속 다시 시도)
+        bad = [n for n in accounts if not (acc == 'both' and n == 3) and not generator.check_login(n)[0]]
         if bad:
             warn('로그인 필요', ', '.join('ChatGPT' if n == 3 else f'계정 {n}' for n in bad) +
                  ' 로그인이 필요합니다. [로그인] 버튼으로 로그인한 뒤 다시 시도하세요.')
@@ -1527,7 +1528,7 @@ class OneNoteExporterGUI:
             pass
         self.root.after(100, self._pump_ui)
 
-    def _wait_limit(self, key, tag, resets_at, log):
+    def _wait_limit(self, key, tag, resets_at, log, give_up=None, why='사용량 한도 도달'):
         """한도가 풀릴 때까지 기다림. 풀리면 True, 중지/너무 길면 False"""
         now = time.time()
         target = (resets_at + LIMIT_GRACE) if resets_at else now + 30 * 60   # 시각을 모르면 30분 뒤 다시 시도
@@ -1535,9 +1536,12 @@ class OneNoteExporterGUI:
             log(f'{tag} — 한도가 {datetime.fromtimestamp(target):%m/%d %H:%M}에 풀려서 이 계정은 멈춥니다', 'err')
             return False
         at = datetime.fromtimestamp(target).strftime('%H:%M')
-        log(f'{tag} — 사용량 한도 도달 · {at}에 이어서 씁니다', 'warn')
+        log(f'{tag} — {why} · {at}에 이어서 씁니다', 'warn')
         while time.time() < target:
             if self.gen_stop.is_set():
+                return False
+            if give_up and give_up():   # 남은 사례를 다른 계정이 다 가져갔으면 더 기다릴 이유 없음
+                log(f'{tag} — 남은 사례를 다른 계정이 맡아서 대기 끝', 'inf')
                 return False
             left = int(target - time.time())
             self._ui(lambda left=left: self._prog_set(
@@ -1643,11 +1647,13 @@ class OneNoteExporterGUI:
                     if keep:
                         log(f'{tag} — 한도로 끊김 · 다 쓴 {len(done_arts)}편은 보관, 나머지만 이어서 씁니다', 'warn')
                     q.put((idx, (title, case_text, case, keep)))   # 다시 대기열로 (다른 계정이 먼저 가져갈 수도 있음)
-                    if opts['wait_limit'] and self._wait_limit(key, f'{_acc_name(account)}', e.resets_at, log):
+                    if opts['wait_limit'] and self._wait_limit(key, f'{_acc_name(account)}', e.resets_at, log,
+                                                               give_up=q.empty):
                         stats['wait'] += 1
                         log(f'{_acc_name(account)} — 한도 풀림, 다시 시작', 'ok')
                         continue
-                    log(f'{_acc_name(account)} — 사용량 한도로 멈춤', 'err')
+                    if not q.empty():
+                        log(f'{_acc_name(account)} — 사용량 한도로 멈춤', 'err')
                     self._ui(lambda: self._prog_clear(key))
                     return
                 except Exception as e:
@@ -1663,8 +1669,14 @@ class OneNoteExporterGUI:
                     if '중지' in str(e):
                         q.put((idx, job)); return
                     if '로그인' in str(e):
+                        q.put((idx, job))
+                        if account == 3 and multi:   # ChatGPT는 그만두지 않고 30분마다 다시 시도
+                            if self._wait_limit(key, 'ChatGPT', None, log, give_up=q.empty,
+                                                why='로그인 필요 (Claude 계정은 계속)'):
+                                continue
+                            self._ui(lambda: self._prog_clear(key)); return
                         log(f'{_acc_name(account)} — 로그인이 풀려서 이 계정은 멈춥니다 (다른 계정은 계속)', 'err')
-                        q.put((idx, job)); return
+                        return
                     done_arts = proj.split_articles(partial or '')[:-1]
                     keep = proj.join_articles(done_arts) if done_arts else (saved or '')
                     if retry_or_fail(idx, job, tag, keep, str(e)):
