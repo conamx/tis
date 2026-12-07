@@ -2,6 +2,7 @@
 import tkinter as tk
 from tkinter import scrolledtext, messagebox, filedialog, ttk
 import os
+import queue
 import re
 import threading
 import time
@@ -187,6 +188,8 @@ def _btn(p, text, cmd, bg, fg='white', fs=10, px=16, py=8, **kw):
 class OneNoteExporterGUI:
     def __init__(self, root):
         self.root = root
+        self._uiq = queue.Queue()
+        self.root.after(100, self._pump_ui)
         self.root.title('OneNote 글 내보내기')
         self.root.geometry('860x760')
         self.root.minsize(640, 500)
@@ -502,7 +505,7 @@ class OneNoteExporterGUI:
         import threading
         def _auto():
             ok = self.onenote.connect()
-            self.root.after(0, lambda: self._connect_done(ok))
+            self._ui(lambda: self._connect_done(ok))
         threading.Thread(target=_auto, daemon=True).start()
 
 
@@ -671,16 +674,16 @@ class OneNoteExporterGUI:
     def _export_thread(self, selected, prefix, footer_presets, keyword=''):
         def cb(i, total, art):
             pct = i / total
-            self.root.after(0, lambda p=pct: self.pb_fill.place(
+            self._ui(lambda p=pct: self.pb_fill.place(
                 x=0, y=0, relwidth=p, height=5))
-            self.root.after(0, lambda: self.prog_status.config(
+            self._ui(lambda: self.prog_status.config(
                 text=f"{i}/{total}"))
-            self.root.after(0, lambda: self._log(
+            self._ui(lambda: self._log(
                 f"({i}/{total}) 글 {art['number']}: {art['title'][:30]}"))
         add_footer = self.footer_var.get()
         result = self._export_articles(selected, prefix, keyword, footer_presets,
                                        add_footer, progress_cb=cb)
-        self.root.after(0, lambda: self._export_done(result, len(selected)))
+        self._ui(lambda: self._export_done(result, len(selected)))
 
     def _export_done(self, result, total):
         self.export_btn.config(state=tk.NORMAL)
@@ -1505,7 +1508,20 @@ class OneNoteExporterGUI:
         self._ai_log_msg('중지 요청 — 진행 중인 건이 끝나면 멈춥니다', 'warn')
 
     def _ui(self, fn):
-        self.root.after(0, fn)
+        # 작업 스레드에서 tkinter를 직접 부르면 화면이 멈출 수 있어 → 큐에 넣고 화면 스레드가 꺼내 실행
+        self._uiq.put(fn)
+
+    def _pump_ui(self):
+        try:
+            while True:
+                fn = self._uiq.get_nowait()
+                try:
+                    fn()
+                except Exception as e:
+                    print(f'[화면] {e}')
+        except queue.Empty:
+            pass
+        self.root.after(100, self._pump_ui)
 
     def _wait_limit(self, key, tag, resets_at, log):
         """한도가 풀릴 때까지 기다림. 풀리면 True, 중지/너무 길면 False"""
@@ -1720,11 +1736,16 @@ class OneNoteExporterGUI:
 
                 exported = True
                 if auto_export:
-                    self._ui(lambda tag=tag, n=len(arts): self._prog_set(
-                        key, f'{tag}  ·  OneNote에 {n}편 넣는 중…', 1.0))
+                    self._ui(lambda tag=tag: self._prog_set(
+                        key, f'{tag}  ·  OneNote 차례 기다리는 중 (다른 계정이 넣는 중)', 1.0))
+                    te = time.time()
+                    def ex_cb(i, n, art, tag=tag, te=te):
+                        s = int(time.time() - te)
+                        self._ui(lambda: self._prog_set(
+                            key, f'{tag}  ·  OneNote에 넣는 중 {i}/{n}편  ·  {s // 60}분 {s % 60:02d}초', i / n))
                     with export_lock:
                         res = self._export_articles(arts, opts['prefix'], opts['keyword'],
-                                                    opts['footers'], opts['add_footer'])
+                                                    opts['footers'], opts['add_footer'], progress_cb=ex_cb)
                     exported = res['fail'] == 0
                     if not exported:
                         log(f"{tag} — OneNote {res['fail']}편 실패 (글 목록에서 다시 내보내기)", 'err')

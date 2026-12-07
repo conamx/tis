@@ -14,6 +14,9 @@ import time
 from app_config import CONFIG, ACCOUNT2_DIR, account_dir
 
 
+STALL_SEC = 600   # Claude가 이 시간 동안 아무 출력도 없으면 멈춘 것으로 보고 끊음
+
+
 class AIError(Exception):
     def __init__(self, msg, partial=''):
         super().__init__(msg)
@@ -75,7 +78,27 @@ def parse_reset_time(out):
     m = re.search(r'\|(\d{10})\b', t)
     if m:
         return int(m.group(1))
-    m = re.search(r'resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?', t, re.I)
+    import datetime as _dt
+    now = _dt.datetime.now()
+    # ChatGPT(Codex): 'try again in 2 hours 27 minutes' / 'in 3 days 2 hours'
+    m = re.search(r'\bin\s+((?:\d+\s*(?:days?|hours?|hrs?|minutes?|mins?|[dhm])\b[\s,]*(?:and\s+)?)+)', t, re.I)
+    if m:
+        secs = 0
+        for n, u in re.findall(r'(\d+)\s*([a-z]+)', m.group(1), re.I):
+            u = u.lower()
+            secs += int(n) * (86400 if u.startswith('d') else 3600 if u.startswith('h') else 60)
+        return int(now.timestamp()) + secs
+    # ChatGPT(Codex): 'try again at Dec 9th, 2026 6:42 PM'
+    m = re.search(r'([A-Z][a-z]{2})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4}),?\s+(\d{1,2}):(\d{2})\s*([AP]M)',
+                  t, re.I)
+    if m:
+        try:
+            at = _dt.datetime.strptime(f'{m.group(1)[:3].title()} {m.group(2)} {m.group(3)} {m.group(4)}:'
+                                       f'{m.group(5)} {m.group(6).upper()}', '%b %d %Y %I:%M %p')
+            return int(at.timestamp())
+        except ValueError:
+            pass
+    m = re.search(r'(?:resets?|again)\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?', t, re.I)
     if not m:
         return None
     h, mi, ap = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or '').lower()
@@ -83,8 +106,6 @@ def parse_reset_time(out):
         h += 12
     if ap == 'am' and h == 12:
         h = 0
-    import datetime as _dt
-    now = _dt.datetime.now()
     at = now.replace(hour=h % 24, minute=mi, second=0, microsecond=0)
     if at <= now:
         at += _dt.timedelta(days=1)
@@ -184,7 +205,7 @@ def call_codex(prompt, stop_flag=None, timeout=None, system_file=None, progress=
     tail = ''.join(log)[-500:]
     low = (tail + out[:300]).lower()
     if 'usage limit' in low or 'rate limit' in low or "you've hit" in low:
-        raise LimitError('ChatGPT 사용량 한도에 걸렸습니다', parse_reset_time(tail), '')
+        raise LimitError('ChatGPT 사용량 한도에 걸렸습니다', parse_reset_time(tail + '\n' + out[:300]), '')
     if not out.strip():
         hint = ' → ChatGPT [연결]로 로그인하세요' if ('login' in low or 'auth' in low) else ''
         raise AIError(f'ChatGPT(Codex) 실행 실패 (코드 {proc.returncode}): {tail.strip()[-200:] or "출력 없음"}{hint}')
@@ -298,7 +319,7 @@ def call_claude_cli(prompt, stop_flag=None, timeout=None, system_file=None,
     except OSError:
         pass
 
-    started = last_cb = time.time()
+    started = last_cb = last_line = time.time()
     text, result, stage, raw_tail, limit = [], None, 'think', [], {}
     while True:
         try:
@@ -311,9 +332,14 @@ def call_claude_cli(prompt, stop_flag=None, timeout=None, system_file=None,
         if time.time() - started > timeout:
             proc.kill()
             raise AIError(f'Claude Code 응답 시간 초과 ({timeout // 60}분)', ''.join(text))
+        # 연결이 끊겨 아무것도 안 오는데 프로세스만 살아 있는 경우 → 끊고 다시 시도
+        if time.time() - last_line > STALL_SEC:
+            proc.kill()
+            raise AIError(f'Claude Code 응답이 {STALL_SEC // 60}분 동안 없음 (연결 끊김)', ''.join(text))
         if line is None:
             break
         if line:
+            last_line = time.time()
             raw_tail = (raw_tail + [line])[-5:]
             try:
                 ev = json.loads(line)
