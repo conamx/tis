@@ -172,6 +172,10 @@ def _keep_awake(on):
         pass
 
 
+def _acc_name(n):
+    return 'ChatGPT' if str(n) == '3' else f'계정{n}'
+
+
 def _btn(p, text, cmd, bg, fg='white', fs=10, px=16, py=8, **kw):
     b = tk.Button(p, text=text, command=cmd, bg=bg, fg=fg,
                   font=(F, fs, 'bold'), padx=px, pady=py,
@@ -795,19 +799,20 @@ class OneNoteExporterGUI:
         label(2, '계정')
         acc = CONFIG.get('account') or 1
         self.account_var = tk.StringVar(value=str(acc))
-        self._segment(body, self.account_var, [('1', '계정 1'), ('2', '계정 2'),
-                                               ('both', '1 + 2 동시')]
+        self._segment(body, self.account_var, [('1', '계정 1'), ('2', '계정 2'), ('3', 'ChatGPT'),
+                                               ('both', '전체 동시')]
                       ).grid(row=2, column=1, sticky='w', pady=3)
         st = tk.Frame(body, bg=C['white'])
         st.grid(row=3, column=1, columnspan=2, sticky='w', pady=(2, 0))
         self.acc_status = {}
-        for n in (1, 2):
-            tk.Label(st, text=f'계정 {n}', font=(F, 8, 'bold'), bg=C['white'],
+        for n in (1, 2, 3):
+            tk.Label(st, text='ChatGPT' if n == 3 else f'계정 {n}', font=(F, 8, 'bold'), bg=C['white'],
                      fg=C['subtext']).pack(side=tk.LEFT)
             lb = tk.Label(st, text='● 확인 중', font=(F, 8), bg=C['white'], fg='#94a3b8')
             lb.pack(side=tk.LEFT, padx=(4, 4))
             self.acc_status[n] = lb
-            tk.Button(st, text='연결', command=lambda n=n: self._token_dialog(n), font=(F, 8),
+            tk.Button(st, text='연결', command=(lambda n=n: self._token_dialog(n)) if n < 3 else self._codex_login,
+                      font=(F, 8),
                       bg=C['bg'], fg=C['subtext'], activebackground=C['light'], relief=tk.FLAT,
                       bd=0, padx=6, cursor='hand2').pack(side=tk.LEFT, padx=(0, 14))
         tk.Button(st, text='↻ 다시 확인', command=self._check_accounts, font=(F, 8),
@@ -996,12 +1001,19 @@ class OneNoteExporterGUI:
         if getattr(self, '_pending_section', None):
             self._apply_section(self._pending_section)
 
+    def _codex_login(self):
+        try:
+            generator.open_codex_login()
+        except Exception as e:
+            messagebox.showerror('ChatGPT 연결', str(e), parent=self.ai_win); return
+        self.acc_status[3].config(text='● 로그인 창에서 진행 후 [다시 확인]', fg=C['orange'])
+
     def _check_accounts(self):
         for n, lb in self.acc_status.items():
             lb.config(text='● 확인 중', fg='#94a3b8')
 
         def work():
-            for n in (1, 2):
+            for n in (1, 2, 3):
                 ok, msg = generator.check_login(n)
                 self._acc_login[n] = (ok, msg)
                 self._ui(lambda n=n: self._show_acc(n))
@@ -1434,10 +1446,13 @@ class OneNoteExporterGUI:
             return False
 
         acc = self.account_var.get()
-        accounts = [1, 2] if acc == 'both' else [int(acc)]
+        if acc == 'both':   # 전체 동시: 계정 1·2 + 로그인돼 있으면 ChatGPT까지
+            accounts = [1, 2] + ([3] if generator.check_login(3)[0] else [])
+        else:
+            accounts = [int(acc)]
         bad = [n for n in accounts if not generator.check_login(n)[0]]
         if bad:
-            warn('로그인 필요', ', '.join(f'계정 {n}' for n in bad) +
+            warn('로그인 필요', ', '.join('ChatGPT' if n == 3 else f'계정 {n}' for n in bad) +
                  ' 로그인이 필요합니다. [로그인] 버튼으로 로그인한 뒤 다시 시도하세요.')
             self._check_accounts()
             return False
@@ -1457,7 +1472,8 @@ class OneNoteExporterGUI:
 
         n = int(p.settings.get('편수', 10) or 10)
         if not unattended:
-            acc_txt = '계정 1 + 2 동시' if len(accounts) == 2 else f'계정 {accounts[0]}'
+            acc_txt = (' + '.join('ChatGPT' if n == 3 else f'계정 {n}' for n in accounts) +
+                       (' 동시' if len(accounts) > 1 else ''))
             msg = (f'{len(jobs)}건 × {n}편 = 원고 {len(jobs) * n}편을 생성합니다.\n'
                    f'{acc_txt} · 건당 수 분 걸립니다.')
             if auto_export:
@@ -1550,7 +1566,7 @@ class OneNoteExporterGUI:
             return on_progress
 
         def worker(account):
-            who = f'계정{account} ' if multi else ''
+            who = f'{_acc_name(account)} ' if multi else ''
             key = account
 
             def retry_or_fail(idx, job, tag, keep, reason):
@@ -1594,11 +1610,11 @@ class OneNoteExporterGUI:
                     if keep:
                         log(f'{tag} — 한도로 끊김 · 다 쓴 {len(done_arts)}편은 보관, 나머지만 이어서 씁니다', 'warn')
                     q.put((idx, (title, case_text, case, keep)))   # 다시 대기열로 (다른 계정이 먼저 가져갈 수도 있음)
-                    if opts['wait_limit'] and self._wait_limit(key, f'계정{account}', e.resets_at, log):
+                    if opts['wait_limit'] and self._wait_limit(key, f'{_acc_name(account)}', e.resets_at, log):
                         stats['wait'] += 1
-                        log(f'계정{account} — 한도 풀림, 다시 시작', 'ok')
+                        log(f'{_acc_name(account)} — 한도 풀림, 다시 시작', 'ok')
                         continue
-                    log(f'계정{account} — 사용량 한도로 멈춤', 'err')
+                    log(f'{_acc_name(account)} — 사용량 한도로 멈춤', 'err')
                     self._ui(lambda: self._prog_clear(key))
                     return
                 except Exception as e:
@@ -1614,7 +1630,7 @@ class OneNoteExporterGUI:
                     if '중지' in str(e):
                         q.put((idx, job)); return
                     if '로그인' in str(e):
-                        log(f'계정{account} — 로그인이 풀려서 이 계정은 멈춥니다 (다른 계정은 계속)', 'err')
+                        log(f'{_acc_name(account)} — 로그인이 풀려서 이 계정은 멈춥니다 (다른 계정은 계속)', 'err')
                         q.put((idx, job)); return
                     done_arts = proj.split_articles(partial or '')[:-1]
                     keep = proj.join_articles(done_arts) if done_arts else (saved or '')
@@ -1639,7 +1655,7 @@ class OneNoteExporterGUI:
                             stop_flag=self.gen_stop, account=account,
                             progress=progress_fn(key, f'{tag} 이어 쓰기', time.time(), len(missing)))
                     except generator.LimitError as e:
-                        if opts['wait_limit'] and self._wait_limit(key, f'계정{account}', e.resets_at, log):
+                        if opts['wait_limit'] and self._wait_limit(key, f'{_acc_name(account)}', e.resets_at, log):
                             continue
                         break
                     except Exception as e:

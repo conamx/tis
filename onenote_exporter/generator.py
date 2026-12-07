@@ -119,8 +119,112 @@ def get_token(n):
     return (CONFIG.get(f'token_{n}') or '').strip()
 
 
+# ── ChatGPT (OpenAI Codex CLI, ChatGPT 유료 계정 로그인 → API 비용 없음) = 계정 3 ──
+
+def find_codex_cli():
+    found = shutil.which('codex')
+    if found:
+        return found
+    p = os.path.join(os.environ.get('APPDATA', ''), 'npm', 'codex.cmd')
+    return p if os.path.exists(p) else None
+
+
+def call_codex(prompt, stop_flag=None, timeout=None, system_file=None, progress=None):
+    """`codex exec` 로 글 쓰기. 지침(system_file)은 프롬프트 앞에 붙여 보냄 (Codex엔 시스템 프롬프트 교체 옵션이 없음)"""
+    exe = find_codex_cli()
+    if not exe:
+        raise AIError('ChatGPT(Codex)가 설치되어 있지 않습니다. 계정 줄의 ChatGPT [연결]을 누르세요.')
+    if timeout is None:
+        timeout = int(CONFIG.get('claude_timeout_min') or 30) * 60
+    guide = ''
+    if system_file:
+        with open(system_file, encoding='utf-8') as f:
+            guide = f.read()
+    full = (guide + '\n\n---\n\n' if guide else '') + prompt + \
+        '\n\n(파일을 읽거나 명령을 실행하지 말고, 위 지침대로 원고 본문만 답하세요.)'
+    fd, out_file = tempfile.mkstemp(suffix='.txt'); os.close(fd)
+    cmd = [exe, 'exec', '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never',
+           '-o', out_file, '-']
+    model = (CONFIG.get('codex_model') or '').strip()
+    if model:
+        cmd[2:2] = ['-m', model]
+    env = os.environ.copy()
+    env.pop('OPENAI_API_KEY', None)   # API 키가 있으면 유료 API로 나가므로 제거 → ChatGPT 구독으로만
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, encoding='utf-8', errors='replace', cwd=tempfile.gettempdir(),
+                            env=env, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    log = []
+    import threading
+    threading.Thread(target=lambda: log.extend(proc.stdout), daemon=True).start()
+    try:
+        proc.stdin.write(full); proc.stdin.close()
+    except OSError:
+        pass
+    started = time.time()
+    try:
+        while proc.poll() is None:
+            if stop_flag and stop_flag.is_set():
+                proc.kill(); raise AIError('사용자 중지')
+            if time.time() - started > timeout:
+                proc.kill(); raise AIError(f'ChatGPT 응답 시간 초과 ({timeout // 60}분)')
+            if progress:
+                try:
+                    progress('think', '')
+                except Exception:
+                    pass
+            time.sleep(1)
+        time.sleep(0.3)
+        with open(out_file, encoding='utf-8', errors='replace') as f:
+            out = f.read()
+    finally:
+        try:
+            os.remove(out_file)
+        except OSError:
+            pass
+    tail = ''.join(log)[-500:]
+    low = (tail + out[:300]).lower()
+    if 'usage limit' in low or 'rate limit' in low or "you've hit" in low:
+        raise LimitError('ChatGPT 사용량 한도에 걸렸습니다', parse_reset_time(tail), '')
+    if not out.strip():
+        hint = ' → ChatGPT [연결]로 로그인하세요' if ('login' in low or 'auth' in low) else ''
+        raise AIError(f'ChatGPT(Codex) 실행 실패 (코드 {proc.returncode}): {tail.strip()[-200:] or "출력 없음"}{hint}')
+    _last.info = {'stop': 'codex', 'out_tokens': None, 'chars': len(out)}
+    return out
+
+
+def open_codex_login():
+    """ChatGPT(Codex CLI) 설치(없으면) + ChatGPT 계정 로그인 창"""
+    import sys
+    if not sys.platform.startswith('win'):
+        raise AIError('Windows에서만 지원합니다.')
+    script = (
+        "if (-not (Get-Command codex -ErrorAction SilentlyContinue)) { "
+        "  if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { "
+        "    Write-Host 'Node.js가 필요합니다. 설치 중... (끝나면 이 창을 닫고 [연결]을 한 번 더 누르세요)' -ForegroundColor Cyan; "
+        "    winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements; return }; "
+        "  Write-Host 'ChatGPT(Codex) 설치 중... (1~2분)' -ForegroundColor Cyan; npm install -g @openai/codex }; "
+        "Write-Host ''; "
+        "Write-Host '브라우저가 열리면 [Sign in with ChatGPT] → ChatGPT 유료 계정으로 로그인하세요.' -ForegroundColor Green; "
+        "codex login; "
+        "Write-Host '끝났으면 이 창을 닫고 매크로에서 [다시 확인]을 누르세요.' -ForegroundColor Green"
+    )
+    subprocess.Popen(['powershell', '-NoExit', '-ExecutionPolicy', 'Bypass', '-Command', script],
+                     creationflags=getattr(subprocess, 'CREATE_NEW_CONSOLE', 0))
+
+
 def check_login(account):
     """사용량을 쓰지 않고 로그인 상태만 확인. (로그인됨 여부, 표시용 문구)"""
+    if str(account) == '3':
+        exe = find_codex_cli()
+        if not exe:
+            return False, 'ChatGPT 미설치'
+        try:
+            r = subprocess.run([exe, 'login', 'status'], capture_output=True, text=True, encoding='utf-8',
+                               errors='replace', timeout=30, cwd=tempfile.gettempdir(),
+                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        except Exception:
+            return False, '확인 실패'
+        return (True, 'ChatGPT 로그인됨') if r.returncode == 0 else (False, '로그인 필요')
     exe = find_claude_cli()
     if not exe:
         return False, 'Claude Code 없음'
@@ -147,6 +251,8 @@ def call_claude_cli(prompt, stop_flag=None, timeout=None, system_file=None,
     --tools "" : 파일 읽기/명령 실행 없이 글만 쓰게 함.
     system_file: Claude Code 기본(코딩용) 시스템 프롬프트를 이 파일 내용(지침)으로 교체
     progress(stage, text): 작성 중인 글을 실시간으로 받는 함수 (stage: 'think' / 'write')"""
+    if str(account) == '3':
+        return call_codex(prompt, stop_flag, timeout, system_file, progress)
     import queue
     import threading
     exe = find_claude_cli()
