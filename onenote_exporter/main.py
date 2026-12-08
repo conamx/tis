@@ -32,7 +32,7 @@ def _parse_args():
     parser.add_argument(
         '--version', '-v',
         action='version',
-        version='OneNote Exporter 3.1',
+        version='OneNote Exporter 3.2',
     )
     return parser.parse_args()
 
@@ -44,7 +44,7 @@ def _set_icon(root):
 
     if os.path.exists(ico):
         try:
-            root.iconbitmap(ico)
+            root.iconbitmap(default=ico)   # default= → AI 원고 생성 등 모든 창에 같은 아이콘
             return
         except Exception:
             pass

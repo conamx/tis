@@ -5,7 +5,7 @@
 #define AppName "OneNote 글 내보내기"
 #define AppExe "OneNoteExporter.exe"
 #ifndef AppVersion
-  #define AppVersion "3.1"
+  #define AppVersion "3.2"
 #endif
 
 [Setup]

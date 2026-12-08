@@ -763,7 +763,7 @@ class OneNoteExporterGUI:
             self.ai_win.deiconify(); self.ai_win.lift(); return
         win = tk.Toplevel(self.root)
         self.ai_win = win
-        win.title('AI 원고 생성')
+        win.title('AI 원고 생성  ·  v3.2')
         win.geometry('860x880')
         win.minsize(640, 540)
         win.configure(bg=C['bg'])
@@ -1423,8 +1423,9 @@ class OneNoteExporterGUI:
             sel = [c for v, c in self.case_checks if v.get()]
             return [(c.crime.split('\n')[0], c.to_prompt(), c) for c in sel]
         text = self.direct_txt.get('1.0', tk.END).strip()
-        if len(text) >= 5:
+        if len(text) >= 15:
             return [('직접입력', text, None)]
+        self._auto_trigger = text or '글 줘'   # 비었거나 '글 줘'·'ㄱㄱ' 같은 짧은 말 → 묶음 수만큼 자동
         return [('자동', '', None)]   # 비워 두면 지침대로 알아서 (계정 수만큼 묶음으로 나눔 → _start_generate)
 
     def _retry_failed(self, auto=False):
@@ -1518,6 +1519,7 @@ class OneNoteExporterGUI:
                         if var.get()],
             'autofix': self.autofix_var.get(),
             'wait_limit': self.wait_limit_var.get(),
+            'trigger': getattr(self, '_auto_trigger', '글 줘'),
         }
         self.generating = True
         self.gen_stop.clear()
@@ -1680,7 +1682,7 @@ class OneNoteExporterGUI:
                     return
                 title, case_text, case = job[:3]
                 if not case_text and case is None:   # 사례 없이 뽑는 묶음: 지금까지 쓴 제목을 넣어 이 시점에 요청문 생성
-                    case_text = proj.auto_prompt(p, idx, len(accounts))
+                    case_text = proj.auto_prompt(p, idx, len(accounts), opts.get('trigger') or '글 줘')
                 saved = job[3] if len(job) > 3 else ''   # 한도로 끊겼을 때 이미 받은 원고
                 tag = f'{who}[{idx}/{total}] {title}'
                 log(f'{tag} — ' + ('이어서 시작 (받아 둔 원고 있음)' if saved else '시작'))
