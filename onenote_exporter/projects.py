@@ -197,9 +197,9 @@ def recent_titles(project, limit=150):
 def auto_prompt(project, k=1, total=1):
     """사례 없이 뽑는 프로젝트의 요청문 (지침의 '글 줘' 트리거 + 이미 쓴 제목)"""
     msg = '글 줘'
-    if total > 1:
-        msg += (f'\n\n(같은 시간에 다른 묶음 {total - 1}개도 따로 작성된다. 이번은 {k}번째 묶음이니 주제·상황·제목이 '
-                f'다른 묶음과 겹치지 않게, 지침의 순환 순서에서 {k}번째부터 시작한다.)')
+    if total > 1:   # total = 동시에 쓰는 계정 수
+        msg += (f'\n\n(같은 시간에 다른 계정도 다른 묶음을 쓰고 있다. 이번은 {k}번째 묶음이니 주제·상황·제목이 '
+                f'겹치지 않게 하고, 지침에 순환 순서가 있으면 {k}번째부터 시작한다.)')
     titles = recent_titles(project)
     if titles:
         msg += '\n\n<이미_쓴_제목>\n' + '\n'.join(titles) + '\n</이미_쓴_제목>\n위 제목과 주제·상황이 겹치지 않게 쓴다.'

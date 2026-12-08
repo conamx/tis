@@ -986,6 +986,11 @@ class OneNoteExporterGUI:
         dtop.pack(fill=tk.X, padx=1, pady=1)
         tk.Label(dtop, text='사건자료 · 주제', font=(F, 9, 'bold'), bg=C['bg'],
                  fg=C['subtext']).pack(side=tk.LEFT, padx=12, pady=6)
+        self.batch_var = tk.StringVar(value='5')
+        tk.Label(dtop, text='묶음', font=(F, 8), bg=C['bg'], fg=C['subtext']).pack(side=tk.RIGHT, padx=(2, 12))
+        tk.Spinbox(dtop, from_=1, to=50, textvariable=self.batch_var, width=3, font=(F, 9),
+                   relief=tk.FLAT, justify='center').pack(side=tk.RIGHT)
+        tk.Label(dtop, text='비워 두면', font=(F, 8), bg=C['bg'], fg=C['subtext']).pack(side=tk.RIGHT, padx=(12, 4))
         self.direct_hint = tk.Label(dtop, text='', font=(F, 8), bg=C['bg'], fg='#94a3b8')
         self.direct_hint.pack(side=tk.RIGHT, padx=12)
         self.direct_txt = scrolledtext.ScrolledText(df, font=(F, 9), wrap=tk.WORD, height=8,
@@ -1218,6 +1223,7 @@ class OneNoteExporterGUI:
             '자동다시쓰기': bool(self.autofix_var.get()),
             '한도대기': bool(self.wait_limit_var.get()),
             '사례방식': self.source_var.get(),   # 엑셀 사례 / 직접 입력 — 프로젝트마다 기억
+            '묶음수': self._batch_n(),
         }
 
     def _save_project_ui(self):
@@ -1258,6 +1264,7 @@ class OneNoteExporterGUI:
         wanted = {('진잠' if n == '진잠골프' else n) for n in (s.get('하단프리셋') or [])}   # 예전 이름 호환
         for var, (name, _) in zip(self.footer_preset_vars, FOOTER_PRESETS):
             var.set(name in wanted)
+        self.batch_var.set(str(s.get('묶음수', 5)))
         hint = s.get('입력안내', '')
         self.direct_hint.config(text=hint if '비워' in hint else (hint + '  (비워 두고 [생성]을 누르면 지침대로 알아서 씁니다)').strip())
         self.count_var.set(str(s.get('편수', 10)))
@@ -1399,6 +1406,12 @@ class OneNoteExporterGUI:
 
     # ── 생성 ──
 
+    def _batch_n(self):
+        try:
+            return max(1, min(50, int(self.batch_var.get())))
+        except (ValueError, AttributeError):
+            return 5
+
     def _collect_jobs(self, auto_n=None):
         """선택한 사례(또는 직접 입력) → [(제목, 사건자료, Case 또는 None)]"""
         if self.source_var.get() == 'excel':
@@ -1464,9 +1477,8 @@ class OneNoteExporterGUI:
         else:
             accounts = [int(acc)]
         # 전체 동시에서 ChatGPT 로그인이 안 돼 있어도 Claude는 시작 (ChatGPT는 작업 중에 계속 다시 시도)
-        if jobs == [('자동', '', None)]:   # 사례 없이: 계정마다 한 묶음씩, 이미 쓴 제목은 피하게
-            jobs = [(f'자동 묶음 {k}' if len(accounts) > 1 else '자동', proj.auto_prompt(p, k, len(accounts)), None)
-                    for k in range(1, len(accounts) + 1)]
+        if jobs == [('자동', '', None)]:   # 사례 없이: 정한 묶음 수만큼 (요청문은 시작할 때 만듦 → 앞 묶음 제목도 피함)
+            jobs = [(f'자동 묶음 {k}', '', None) for k in range(1, self._batch_n() + 1)]
         bad = [n for n in accounts if not (acc == 'both' and n == 3) and not generator.check_login(n)[0]]
         if bad:
             warn('로그인 필요', ', '.join('ChatGPT' if n == 3 else f'계정 {n}' for n in bad) +
@@ -1667,6 +1679,8 @@ class OneNoteExporterGUI:
                     self._ui(lambda: self._prog_clear(key))
                     return
                 title, case_text, case = job[:3]
+                if not case_text and case is None:   # 사례 없이 뽑는 묶음: 지금까지 쓴 제목을 넣어 이 시점에 요청문 생성
+                    case_text = proj.auto_prompt(p, idx, len(accounts))
                 saved = job[3] if len(job) > 3 else ''   # 한도로 끊겼을 때 이미 받은 원고
                 tag = f'{who}[{idx}/{total}] {title}'
                 log(f'{tag} — ' + ('이어서 시작 (받아 둔 원고 있음)' if saved else '시작'))

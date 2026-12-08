@@ -901,9 +901,21 @@ class ArticleParser:
 
     @staticmethod
     def parse(text):
+        arts = ArticleParser._parse(text)
+        for a in arts:   # '제목: …' 라벨이 제목에 딸려 오면 떼어 냄
+            a['title'] = re.sub(r'^\s*(?:\*\*)?제목\s*[:：]\s*(?:\*\*)?\s*', '', a.get('title', '')).strip()
+        return arts
+
+    @staticmethod
+    def _parse(text):
         if not text or not text.strip():
             return []
         text = _normalize_invisible_chars(text)
+        # '제목:' 라벨을 쓰는 지침 형식이면 원고 구분 줄(# 1 / # 글1 / **글 1** / 글 1 …)을 '글N'으로 통일
+        if re.search(r'(?m)^[ \t]*(?:\*\*)?제목[ \t]*[:：]', text):
+            text = re.sub(r'(?m)^[ \t]*(?:#{1,3}[ \t]*)?(?:\*\*)?[ \t]*글[ \t]*(\d{1,2})[ \t]*(?:\*\*)?[ \t]*:?[ \t]*$',
+                          r'글\1', text)
+            text = re.sub(r'(?m)^[ \t]*#{1,3}[ \t]*(\d{1,2})[ \t]*$', r'글\1', text)
 
         # 마크다운형 원고 ("# 1" 번호줄)는 전용 파서로 처리
         md_parts = _split_md_articles(text)
