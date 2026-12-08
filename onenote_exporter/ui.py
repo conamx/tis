@@ -2334,9 +2334,12 @@ class OneNoteExporterGUI:
         lab(r0, '방식')
         def switch():
             r1.pack_forget(); r2.pack_forget()
-            (r1 if mode.get() == 'date' else r2).pack(fill=tk.X, padx=12, pady=(0, 6), after=r0)
+            if mode.get() != 'fix':
+                (r1 if mode.get() == 'date' else r2).pack(fill=tk.X, padx=12, pady=(0, 6), after=r0)
+            go_btn.config(text='정리하기' if mode.get() == 'fix' else '바꾸기')
             preview()
-        self._segment(r0, mode, [('date', '날짜 바꾸기'), ('text', '글자 바꾸기')], command=switch).pack(side=tk.LEFT)
+        self._segment(r0, mode, [('date', '날짜 바꾸기'), ('text', '글자 바꾸기'), ('fix', '본문 정리')],
+                      command=switch).pack(side=tk.LEFT)
         a_var, b_var = tk.StringVar(), tk.StringVar()
         r1 = tk.Frame(top, bg=C['white']); r1.pack(fill=tk.X, padx=12, pady=(0, 6))
         lab(r1, '날짜'); ent(r1, a_var, 10)
@@ -2400,6 +2403,9 @@ class OneNoteExporterGUI:
                 hint = (f'페이지 {len(st["pages"])}개 · 바꿀 날짜를 넣으세요 (예: 11/30 → 12/01).'
                         if not b_var.get().strip() else
                         '날짜 형식을 확인하세요 (예: 11/25).' if not (new and old_ok) else '')
+            elif mode.get() == 'fix':   # 제목은 그대로, 본문의 출처 링크 지우기 + 본문 위치 맞추기
+                cands = [(pg, pg['title']) for pg in st['pages']]
+                hint = ''
             else:
                 a, b = c_var.get(), d_var.get()
                 cands = []
@@ -2436,8 +2442,8 @@ class OneNoteExporterGUI:
                 txt = tk.Frame(row, bg=C['white']); txt.pack(side=tk.LEFT, fill=tk.X)
                 tk.Label(txt, text=pg['title'], font=(F, 9), bg=C['white'], fg=C['subtext'], anchor='w'
                          ).pack(anchor='w')
-                tk.Label(txt, text='→ ' + nt, font=(F, 9), bg=C['white'], fg=C['accent'], anchor='w'
-                         ).pack(anchor='w')
+                tk.Label(txt, text=('→ 출처 링크 지우기 · 제목 아래 공백 맞추기' if mode.get() == 'fix' else '→ ' + nt),
+                         font=(F, 9), bg=C['white'], fg=C['accent'], anchor='w').pack(anchor='w')
                 plan.append((pg, nt, v))
             cv.yview_moveto(0)
             if hint:
@@ -2454,6 +2460,8 @@ class OneNoteExporterGUI:
             todo = [(pg, nt) for pg, nt, v in plan if v.get()]
             if not todo:
                 status.config(text='바꿀 페이지를 체크하세요.', fg=C['red']); return
+            if mode.get() == 'fix':
+                return fix(todo)
             if not messagebox.askyesno('제목 일괄 변경', f'체크한 {len(todo)}개 페이지 제목을 바꿀까요?', parent=w):
                 return
             status.config(text='OneNote 제목 바꾸는 중…', fg=C['orange'])
@@ -2466,14 +2474,39 @@ class OneNoteExporterGUI:
                 def done():
                     self._log(msg, 'ok' if ok == len(todo) else 'warn')
                     if w.winfo_exists():
+                        preview()   # 목록 새로 그린 뒤에 결과 표시 (preview가 상태 글을 덮어써서)
                         status.config(text=msg + ' · 엑셀에 이미 적힌 날짜는 따로 고쳐야 합니다.', fg=C['green'])
-                        preview()
                     reload()
                 self._ui(done)
             threading.Thread(target=work, daemon=True).start()
 
+        def fix(todo):
+            if not messagebox.askyesno('본문 정리', f'체크한 {len(todo)}개 페이지에서\n'
+                                       '· [국가법령정보센터 …](https://…) 출처 링크를 지우고\n'
+                                       '· 긴 제목 아래 큰 공백을 줄입니다.\n\n진행할까요?', parent=w):
+                return
+            def work():
+                links = fail = 0
+                for i, (pg, _) in enumerate(todo, 1):
+                    self._ui(lambda i=i: w.winfo_exists() and status.config(
+                        text=f'정리하는 중 {i}/{len(todo)}…', fg=C['orange']))
+                    n = self.onenote.fix_page(pg['id'], pg['title'])
+                    if n is None:
+                        fail += 1
+                    else:
+                        links += n; checked.discard(pg['id'])
+                msg = f'본문 정리 {len(todo) - fail}개 (출처 링크 {links}개 지움)' + (f' · {fail}개 실패' if fail else '')
+                def done():
+                    self._log(msg, 'warn' if fail else 'ok')
+                    if w.winfo_exists():
+                        preview()
+                        status.config(text=msg, fg=C['orange'] if fail else C['green'])
+                self._ui(done)
+            threading.Thread(target=work, daemon=True).start()
+
         bf = tk.Frame(w, bg=C['bg']); bf.pack(fill=tk.X, padx=12, pady=10, side=tk.BOTTOM, before=box)
-        _btn(bf, '바꾸기', apply, bg=C['accent'], fs=10, px=24, py=6).pack(side=tk.RIGHT)
+        go_btn = _btn(bf, '바꾸기', apply, bg=C['accent'], fs=10, px=24, py=6)
+        go_btn.pack(side=tk.RIGHT)
         status.pack(side=tk.BOTTOM, anchor='w', padx=14, before=box)
         if hooks is not None:
             hooks['loading'] = lambda: w.winfo_exists() and status.config(

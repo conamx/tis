@@ -37,6 +37,8 @@ def _body_top_y(title):
 
 
 _ONE_NS = 'http://schemas.microsoft.com/office/onenote/2013/onenote'
+# 본문 속 마크다운 출처 링크 [글자](https://…) — OneNote가 주소를 <a>로 바꿔 놓았어도 잡힘. 작은따옴표 없이 (PowerShell 문자열에 넣음)
+LINK_MD_RE = r'[ \t]?\[[^\[\]]*\]\([^)]*https?://[^)]*\)'
 _INLINE_TOKEN = re.compile(r'\*\*|\*')
 
 
@@ -722,6 +724,50 @@ class OneNoteManager:
         except Exception as e:
             print(f"[OneNote] 제목 바꾸기 실패: {e}")
             return False
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def fix_page(self, page_id, title):
+        """이미 넣은 페이지 정리: [국가법령정보센터 …](https://…) 같은 출처 링크 지우기 +
+        긴 제목 아래 공백(본문 위치) 맞추기. 반환: 지운 링크 수 (실패하면 None)"""
+        if not page_id:
+            return None
+        tmp = tempfile.mkdtemp(prefix='on_fix_')
+        try:
+            pgf = os.path.join(tmp, 'pg.txt'); ps1 = os.path.join(tmp, 'f.ps1')
+            Path(pgf).write_text(page_id, encoding='utf-8')
+            Path(ps1).write_text(
+                "$ErrorActionPreference='Stop'\n"
+                "$pageId=[System.IO.File]::ReadAllText("+self._q(pgf)+",[System.Text.Encoding]::UTF8).Trim()\n"
+                "$on=New-Object -ComObject OneNote.Application\n"
+                "[string]$xml=''\n"
+                "$on.GetPageContent($pageId,[ref]$xml,0)\n"
+                "$doc=[xml]$xml\n"
+                "$mgr=New-Object System.Xml.XmlNamespaceManager($doc.NameTable)\n"
+                "$mgr.AddNamespace('one',$doc.DocumentElement.NamespaceURI)\n"
+                "$re='" + LINK_MD_RE + "'\n"
+                "$n=0\n"
+                "foreach($t in @($doc.SelectNodes('//one:Outline//one:T',$mgr))){\n"
+                "  $h=$t.InnerText\n"
+                "  $c=[regex]::Matches($h,$re).Count\n"
+                "  if($c -eq 0){continue}\n"
+                "  $n+=$c; $h=[regex]::Replace($h,$re,'')\n"
+                "  $oe=$t.ParentNode\n"
+                "  if(($h -replace '<[^>]+>','').Trim() -eq '' -and $oe.LocalName -eq 'OE' -and -not $oe.SelectSingleNode('one:OEChildren',$mgr)){ $oe.ParentNode.RemoveChild($oe)|Out-Null; continue }\n"
+                "  $t.InnerXml=''; $t.AppendChild($doc.CreateCDataSection($h))|Out-Null\n"
+                "}\n"
+                "$op=$doc.SelectSingleNode('//one:Outline/one:Position',$mgr)\n"
+                "$y='" + str(_body_top_y(title)) + "'\n"
+                "$moved=$false\n"
+                "if($op -and [double]$op.GetAttribute('y') -gt [double]$y){ $op.SetAttribute('y',$y); $moved=$true }\n"
+                "if($n -gt 0 -or $moved){ $on.UpdatePageContent($doc.OuterXml,[DateTime]::MinValue) }\n"
+                "Write-Output \"FIX:$n\"\n", encoding='utf-8-sig')
+            out = self._run_ps_file(ps1, timeout=_PAGE_TIMEOUT)
+            m = re.search(r'FIX:(\d+)', out)
+            return int(m.group(1)) if m else 0
+        except Exception as e:
+            print(f"[OneNote] 페이지 정리 실패: {e}")
+            return None
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
