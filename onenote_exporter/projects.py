@@ -24,7 +24,7 @@ DEFAULT_SETTINGS = {
     '상단키워드': '',
     '하단프리셋': [],
     '엑셀사용': True,
-    '입력안내': '사건자료(또는 주제·키워드)를 입력하세요.',
+    '입력안내': '사건자료(또는 주제·키워드)를 입력하세요. 사례 없이 뽑는 지침이면 비워 두고 [생성]을 누르세요.',
     '모델': '',        # 비우면 ⚙ 설정의 모델. claude.ai 프로젝트에서 쓰던 모델과 맞추기 (예: opus / sonnet)
     'effort': 'medium',  # 생각 깊이 low/medium/high. medium이 품질 유지 + 사용량 절약 (실측 기준)
     '웹검색': False,   # claude.ai에서 웹 검색을 켜고 쓰던 프로젝트면 true (사용량 늘어남)
@@ -41,7 +41,7 @@ NEW_GUIDE_TEMPLATE = """# (프로젝트 이름) 원고 생성 지침
 
 여기에 claude.ai 프로젝트의 "지침" 내용을 그대로 붙여넣으세요.
 
-## 출력 형식 (OneNote 내보내기용 — 지우지 마세요)
+## 출력 형식 (붙여넣은 지침에 출력 형식이 따로 있으면 이 단락은 지우세요)
 - 원고는 `# 1`, `# 2` ... 처럼 번호만 있는 줄로 구분한다.
 - 각 번호 아래 첫 줄은 제목, 그 다음 줄부터 본문.
 - 소제목은 `## 소제목`, 목록은 `- 항목`, 표는 `| 칸 | 칸 |` 형식.
@@ -66,6 +66,16 @@ class Project:
             if isinstance(checks, dict):
                 s['검사'].update(checks)
         return s
+
+    @property
+    def own_format(self):
+        """지침이 자기 출력 형식(예: 글1 / Focus Keyword: / 제목:)을 쓰면 True.
+        '`# 1`' 번호 형식을 말하는 지침(니케 등)이면 False. 설정.json '출력형식': '지침'/'번호'로 직접 정할 수도 있음"""
+        f = self.settings.get('출력형식')
+        if f in ('지침', '번호'):
+            return f == '지침'
+        text = '\n'.join(_read_text(p) for p in self.guide_files())
+        return not re.search(r'(?m)`#\s*1`|^#[ \t]+1[ \t]*$', text)
 
     def guide_files(self):
         """지침.md 먼저, 나머지 텍스트 파일은 이름순."""
@@ -103,7 +113,14 @@ class Project:
                 '근거 없는 사실로 채우지는 않는다.\n')
         else:
             length_rule = ''
-        if single:
+        if self.own_format:
+            if single:
+                out_rule = (f'- 이번 응답에는 글{single} 하나만, 위 지침의 출력 형식 그대로 출력한다 (첫 줄 `글{single}`). '
+                            '앞뒤 인사·설명은 출력하지 않는다.')
+            else:
+                out_rule = (f'- 위 지침의 출력 형식을 그대로 지켜 원고 {n}편을 출력한다. 원고마다 맨 앞에 `글1`, `글2` …처럼 '
+                            '라벨 한 줄을 두어 구분한다. 앞뒤 인사·설명·후속 질문은 출력하지 않는다.')
+        elif single:
             nums = [x.strip() for x in str(single).split(',') if x.strip()]
             marks = ', '.join(f'`# {x}`' for x in nums)
             out_rule = (f'- 이번 응답에는 {marks} 원고{" " + str(len(nums)) + "편" if len(nums) > 1 else " 1편"}만 출력한다. '
@@ -156,8 +173,37 @@ def create_project(name):
     with open(os.path.join(folder, MAIN_GUIDE), 'w', encoding='utf-8') as f:
         f.write(NEW_GUIDE_TEMPLATE)
     with open(os.path.join(folder, SETTINGS), 'w', encoding='utf-8') as f:
-        json.dump(DEFAULT_SETTINGS, f, ensure_ascii=False, indent=2)
+        json.dump(dict(DEFAULT_SETTINGS, 엑셀사용=False), f, ensure_ascii=False, indent=2)   # 새 프로젝트는 사례 없이 시작
     return Project(folder)
+
+
+def recent_titles(project, limit=150):
+    """이 프로젝트로 지금까지 만든 원고 제목 (새 묶음이 겹치지 않게 프롬프트에 넣음)"""
+    from app_config import OUTPUT_DIR
+    import glob
+    files = sorted(glob.glob(os.path.join(OUTPUT_DIR, f'*_{project.name}', '*.md')),
+                   key=os.path.getmtime, reverse=True)
+    out = []
+    for fp in files:
+        text = _read_text(fp)
+        found = re.findall(r'(?m)^제목\s*:\s*(.+?)\s*$', text) or \
+            [b.strip().split('\n')[0] for _, b in split_articles(text)]
+        out += [t for t in found if t and t not in out]
+        if len(out) >= limit:
+            break
+    return out[:limit]
+
+
+def auto_prompt(project, k=1, total=1):
+    """사례 없이 뽑는 프로젝트의 요청문 (지침의 '글 줘' 트리거 + 이미 쓴 제목)"""
+    msg = '글 줘'
+    if total > 1:
+        msg += (f'\n\n(같은 시간에 다른 묶음 {total - 1}개도 따로 작성된다. 이번은 {k}번째 묶음이니 주제·상황·제목이 '
+                f'다른 묶음과 겹치지 않게, 지침의 순환 순서에서 {k}번째부터 시작한다.)')
+    titles = recent_titles(project)
+    if titles:
+        msg += '\n\n<이미_쓴_제목>\n' + '\n'.join(titles) + '\n</이미_쓴_제목>\n위 제목과 주제·상황이 겹치지 않게 쓴다.'
+    return msg
 
 
 def check_output(text, project, case_id=''):

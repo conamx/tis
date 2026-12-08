@@ -1407,7 +1407,9 @@ class OneNoteExporterGUI:
             sel = [c for v, c in self.case_checks if v.get()]
             return [(c.crime.split('\n')[0], c.to_prompt(), c) for c in sel]
         text = self.direct_txt.get('1.0', tk.END).strip()
-        return [('직접입력', text, None)] if len(text) >= 5 else []
+        if len(text) >= 5:
+            return [('직접입력', text, None)]
+        return [('자동', '', None)]   # 비워 두면 지침대로 알아서 (계정 수만큼 묶음으로 나눔 → _start_generate)
 
     def _retry_failed(self, auto=False):
         if not self.failed_jobs or self.generating:
@@ -1459,6 +1461,9 @@ class OneNoteExporterGUI:
         else:
             accounts = [int(acc)]
         # 전체 동시에서 ChatGPT 로그인이 안 돼 있어도 Claude는 시작 (ChatGPT는 작업 중에 계속 다시 시도)
+        if jobs == [('자동', '', None)]:   # 사례 없이: 계정마다 한 묶음씩, 이미 쓴 제목은 피하게
+            jobs = [(f'자동 묶음 {k}' if len(accounts) > 1 else '자동', proj.auto_prompt(p, k, len(accounts)), None)
+                    for k in range(1, len(accounts) + 1)]
         bad = [n for n in accounts if not (acc == 'both' and n == 3) and not generator.check_login(n)[0]]
         if bad:
             warn('로그인 필요', ', '.join('ChatGPT' if n == 3 else f'계정 {n}' for n in bad) +
@@ -1572,6 +1577,7 @@ class OneNoteExporterGUI:
         busy = {a: False for a in accounts}   # 사례를 손에 쥐고 있는 계정
         multi = len(accounts) > 1
         per = int(p.settings.get('편수', 10) or 10)
+        own = p.own_format   # 지침 자체 형식(글1 / 제목: …) → '# N' 번호 기준 이어 쓰기·검사는 건너뜀
         log = lambda m, l='inf': self._ui(lambda: self._ai_log_msg(m, l))
 
         def finish(ok):
@@ -1601,7 +1607,7 @@ class OneNoteExporterGUI:
                     msg = f'{tag}  ·  구상 중{th}  ·  {el}{cap}  ·  {tail}'
                     self._ui(lambda: self._prog_set(key, msg, 0.02))
                     return
-                k = len(re.findall(r'(?m)^#[ \t]+\d+[ \t]*$', txt))
+                k = len(re.findall(r'(?m)^(?:#[ \t]+\d+|글[ \t]*\d+)[ \t]*$', txt))
                 k = max(1, min(k, total_n))
                 head = f'원고 {k}/{total_n}편 작성 중' if total_n > 1 else '작성 중'
                 msg = f'{tag}  ·  {head}  ·  {len(txt):,}자  ·  {el}{cap}  ·  {tail}'
@@ -1708,7 +1714,7 @@ class OneNoteExporterGUI:
                     return
 
                 # 원고가 덜 왔으면(예: 7편) 빠진 번호만 이어서 쓰기
-                for attempt in range(2):
+                for attempt in range(0 if own else 2):
                     arts_raw = proj.split_articles(text)
                     have = {n for n, _ in arts_raw}
                     missing = [str(i) for i in range(1, per + 1) if str(i) not in have]
@@ -1739,9 +1745,9 @@ class OneNoteExporterGUI:
                     return
 
                 case_id = case.case_id if case else ''
-                issues = proj.check_output(text, p, case_id)
+                issues = [] if own else proj.check_output(text, p, case_id)
                 # 검사에 걸린 원고는 그 편만 다시 쓰기 (1회)
-                if opts['autofix']:
+                if opts['autofix'] and not own:
                     bad = {}
                     for num, msg in issues:
                         if num and not msg.startswith('[경고]'):
@@ -1783,6 +1789,8 @@ class OneNoteExporterGUI:
                     if retry_or_fail(idx, job, tag, '', '원고 형식을 읽지 못함'):
                         continue
                     return
+                if own and len(arts) != per:
+                    log(f'  ⚠ 원고 {len(arts)}편 (목표 {per}편)', 'warn')
                 meta = case_meta(case, case_text)
                 group = f'{stamp}_{safe}'
                 for a in arts:
@@ -2606,6 +2614,8 @@ class OneNoteExporterGUI:
             try:
                 with open(g['file'], encoding='utf-8') as f:
                     raw = proj.split_articles(f.read())
+                if not raw:
+                    raise ValueError('번호 형식 아님')   # 지침 자체 형식 원고 파일은 건드리지 않음
                 raw = [(n, new_text.split('\n', 1)[1] if n == num else b) for n, b in raw]
                 with open(g['file'], 'w', encoding='utf-8') as f:
                     f.write(proj.join_articles(raw))
