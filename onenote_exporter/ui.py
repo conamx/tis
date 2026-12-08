@@ -1541,7 +1541,7 @@ class OneNoteExporterGUI:
             if self.gen_stop.is_set():
                 return False
             if give_up and give_up():   # 남은 사례를 다른 계정이 다 가져갔으면 더 기다릴 이유 없음
-                log(f'{tag} — 남은 사례를 다른 계정이 맡아서 대기 끝', 'inf')
+                log(f'{tag} — 남은 사례가 없어서 대기 끝', 'inf')
                 return False
             left = int(target - time.time())
             self._ui(lambda left=left: self._prog_set(
@@ -1550,7 +1550,9 @@ class OneNoteExporterGUI:
         return True
 
     def _generate_run(self, p, jobs, accounts, auto_export, opts):
-        """계정 수만큼 작업자를 띄워 사례를 나눠 처리. OneNote 내보내기는 한 번에 하나씩."""
+        """계정 수만큼 작업자를 띄워 사례를 나눠 처리.
+        한 계정이 한도에 걸리면 그 사례는 대기열로 돌려서 다른 계정이 이어 받고,
+        걸린 계정은 한도가 풀리면 다시 합류. OneNote 내보내기는 별도 스레드가 한 번에 하나씩."""
         import queue
         out_dir = os.path.join(app_config.OUTPUT_DIR,
                                datetime.now().strftime('%Y%m%d') + '_' + p.name)
@@ -1563,7 +1565,8 @@ class OneNoteExporterGUI:
                  'start': datetime.now(), 'failed': []}
         tries = {}                        # 사례 번호 → 재시도 횟수
         lock = threading.Lock()          # 통계·사용기록
-        export_lock = threading.Lock()   # OneNote는 동시에 쓰지 않음
+        export_q = queue.Queue()         # OneNote는 이 스레드 하나가 순서대로 넣음 (작업자는 기다리지 않고 다음 사례로)
+        busy = {a: False for a in accounts}   # 사례를 손에 쥐고 있는 계정
         multi = len(accounts) > 1
         per = int(p.settings.get('편수', 10) or 10)
         log = lambda m, l='inf': self._ui(lambda: self._ai_log_msg(m, l))
@@ -1622,10 +1625,34 @@ class OneNoteExporterGUI:
                 stats['failed'].append(tuple(job[:3]) + ('', reason))
                 finish(False)
                 return True
+            def on_limit(idx, job, resets_at):
+                """한도: 사례를 대기열로 돌려놓고(다른 계정이 이어 받음) 이 계정은 풀릴 때까지 대기.
+                반환 True = 풀려서 다시 합류, False = 이 작업자 종료"""
+                self._ui(lambda: self._show_acc(account))
+                q.put((idx, job))
+                busy[account] = False
+                if opts['wait_limit'] and self._wait_limit(
+                        key, _acc_name(account), resets_at, log,
+                        give_up=lambda: q.empty() and not any(busy.values())):
+                    stats['wait'] += 1
+                    log(f'{_acc_name(account)} — 한도 풀림, 다시 합류', 'ok')
+                    return True
+                if not q.empty():
+                    log(f'{_acc_name(account)} — 사용량 한도로 멈춤' + (' (다른 계정은 계속)' if multi else ''), 'err')
+                self._ui(lambda: self._prog_clear(key))
+                return False
+
             while not self.gen_stop.is_set():
+                busy[account] = True
                 try:
                     idx, job = q.get_nowait()
                 except queue.Empty:
+                    busy[account] = False
+                    if any(busy.values()):   # 다른 계정이 작업 중이면 그 계정이 한도로 돌려놓는 사례를 받으려고 대기
+                        self._ui(lambda: self._prog_set(key, f'{_acc_name(account)}  ·  남은 사례 없음 · 다른 계정 끝날 때까지 대기', 0.0))
+                        time.sleep(3)
+                        continue
+                    self._ui(lambda: self._prog_clear(key))
                     return
                 title, case_text, case = job[:3]
                 saved = job[3] if len(job) > 3 else ''   # 한도로 끊겼을 때 이미 받은 원고
@@ -1640,21 +1667,13 @@ class OneNoteExporterGUI:
                         text = generator.generate(p, case_text, stop_flag=self.gen_stop, account=account,
                                                   progress=progress_fn(key, tag, t0, per))
                 except generator.LimitError as e:
-                    self._ui(lambda: self._show_acc(account))
                     # 끊기기 전까지 다 쓴 원고는 버리지 않음 (마지막 1편은 쓰다 만 것이라 제외)
                     done_arts = proj.split_articles(e.partial or '')[:-1]
                     keep = proj.join_articles(done_arts) if done_arts else ''
                     if keep:
                         log(f'{tag} — 한도로 끊김 · 다 쓴 {len(done_arts)}편은 보관, 나머지만 이어서 씁니다', 'warn')
-                    q.put((idx, (title, case_text, case, keep)))   # 다시 대기열로 (다른 계정이 먼저 가져갈 수도 있음)
-                    if opts['wait_limit'] and self._wait_limit(key, f'{_acc_name(account)}', e.resets_at, log,
-                                                               give_up=q.empty):
-                        stats['wait'] += 1
-                        log(f'{_acc_name(account)} — 한도 풀림, 다시 시작', 'ok')
+                    if on_limit(idx, (title, case_text, case, keep), e.resets_at):
                         continue
-                    if not q.empty():
-                        log(f'{_acc_name(account)} — 사용량 한도로 멈춤', 'err')
-                    self._ui(lambda: self._prog_clear(key))
                     return
                 except Exception as e:
                     log(f'{tag} 실패: {e}', 'err')
@@ -1670,8 +1689,10 @@ class OneNoteExporterGUI:
                         q.put((idx, job)); return
                     if '로그인' in str(e):
                         q.put((idx, job))
+                        busy[account] = False
                         if account == 3 and multi:   # ChatGPT는 그만두지 않고 30분마다 다시 시도
-                            if self._wait_limit(key, 'ChatGPT', None, log, give_up=q.empty,
+                            if self._wait_limit(key, 'ChatGPT', None, log,
+                                                give_up=lambda: q.empty() and not any(busy.values()),
                                                 why='로그인 필요 (Claude 계정은 계속)'):
                                 continue
                             self._ui(lambda: self._prog_clear(key)); return
@@ -1700,8 +1721,8 @@ class OneNoteExporterGUI:
                             stop_flag=self.gen_stop, account=account,
                             progress=progress_fn(key, f'{tag} 이어 쓰기', time.time(), len(missing)))
                     except generator.LimitError as e:
-                        if opts['wait_limit'] and self._wait_limit(key, f'{_acc_name(account)}', e.resets_at, log):
-                            continue
+                        text = None   # 받아 둔 원고째로 다른 계정에 넘김
+                        handed = on_limit(idx, (title, case_text, case, proj.join_articles(arts_raw)), e.resets_at)
                         break
                     except Exception as e:
                         log(f'{tag} — 이어 쓰기 실패: {e}', 'err')
@@ -1709,6 +1730,10 @@ class OneNoteExporterGUI:
                     add = [(n, b) for n, b in proj.split_articles(more) if n in missing]
                     merged = dict(arts_raw); merged.update(add)
                     text = proj.join_articles(sorted(merged.items(), key=lambda x: int(x[0])))
+                if text is None:
+                    if handed:
+                        continue
+                    return
 
                 case_id = case.case_id if case else ''
                 issues = proj.check_output(text, p, case_id)
@@ -1763,34 +1788,61 @@ class OneNoteExporterGUI:
                                 'group': group, 'file': fpath}
                 self._ui(lambda a=arts: self._add_articles(a))
 
-                exported = True
+                self._ui(lambda: (self._prog_clear(key), self._show_acc(account)))
                 if auto_export:
-                    self._ui(lambda tag=tag: self._prog_set(
-                        key, f'{tag}  ·  OneNote 차례 기다리는 중 (다른 계정이 넣는 중)', 1.0))
-                    te = time.time()
-                    def ex_cb(i, n, art, tag=tag, te=te):
-                        s = int(time.time() - te)
-                        self._ui(lambda: self._prog_set(
-                            key, f'{tag}  ·  OneNote에 넣는 중 {i}/{n}편  ·  {s // 60}분 {s % 60:02d}초', i / n))
-                    with export_lock:
-                        res = self._export_articles(arts, opts['prefix'], opts['keyword'],
-                                                    opts['footers'], opts['add_footer'], progress_cb=ex_cb)
+                    log(f'{tag} — 원고 완료 ({len(arts)}편) · OneNote 넣기 대기열로', 'ok')
+                    export_q.put((arts, case, tag, t0))
+                else:
+                    done_case(arts, case, tag, t0, True)
+
+        def done_case(arts, case, tag, t0, exported):
+            if case and exported:
+                with lock:
+                    excel_source.record_usage(p.name, case)
+            sec = int(time.time() - t0)
+            log(f'{tag} 완료 ({len(arts)}편 · {sec // 60}분 {sec % 60:02d}초)', 'ok')
+            finish(True)
+
+        def exporter():
+            """OneNote 넣기 전담. 작업자는 여기서 기다리지 않음"""
+            while True:
+                item = export_q.get()
+                if item is None:
+                    return
+                arts, case, tag, t0 = item
+                te = time.time()
+                def ex_cb(i, n, art, tag=tag, te=te):
+                    s = int(time.time() - te)
+                    left = export_q.qsize()
+                    more = f'  ·  뒤에 {left}건 대기' if left else ''
+                    self._ui(lambda: self._prog_set(
+                        'export', f'OneNote  ·  {tag} 넣는 중 {i}/{n}편  ·  {s // 60}분 {s % 60:02d}초{more}', i / n))
+                try:
+                    res = self._export_articles(arts, opts['prefix'], opts['keyword'],
+                                                opts['footers'], opts['add_footer'], progress_cb=ex_cb)
                     exported = res['fail'] == 0
                     if not exported:
                         log(f"{tag} — OneNote {res['fail']}편 실패 (글 목록에서 다시 내보내기)", 'err')
-                if case and exported:
-                    with lock:
-                        excel_source.record_usage(p.name, case)
-                sec = int(time.time() - t0)
-                log(f'{tag} 완료 ({len(arts)}편 · {sec // 60}분 {sec % 60:02d}초)', 'ok')
-                self._ui(lambda: (self._prog_clear(key), self._show_acc(account)))
-                finish(True)
+                except Exception as e:
+                    exported = False
+                    log(f'{tag} — OneNote 넣기 실패: {e} (글 목록에서 다시 내보내기)', 'err')
+                self._ui(lambda: self._prog_clear('export'))
+                done_case(arts, case, tag, t0, exported)
 
-        threads = [threading.Thread(target=worker, args=(a,), daemon=True) for a in accounts]
+        def run_worker(a):
+            try:
+                worker(a)
+            finally:
+                busy[a] = False   # 예외로 죽어도 다른 계정이 기다리지 않게
+        ex_t = threading.Thread(target=exporter, daemon=True)
+        ex_t.start()
+        threads = [threading.Thread(target=run_worker, args=(a,), daemon=True) for a in accounts]
         for t in threads:
             t.start()
         for t in threads:
             t.join()
+        export_q.put(None)                # 남은 OneNote 넣기를 다 끝낸 뒤에 마무리 (계속 돌리기가 같은 사례를 또 집지 않게)
+        ex_t.join()
         while not q.empty():              # 계정이 멈춰서 못 쓴 사례
             try:
                 stats['failed'].append(q.get_nowait()[1])
