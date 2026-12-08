@@ -162,7 +162,7 @@ def call_codex(prompt, stop_flag=None, timeout=None, system_file=None, progress=
         with open(system_file, encoding='utf-8') as f:
             guide = f.read()
     full = (guide + '\n\n---\n\n' if guide else '') + prompt + \
-        '\n\n(파일을 읽거나 명령을 실행하지 말고, 위 지침대로 원고 본문만 답하세요.)'
+        '\n\n(파일을 읽거나 명령을 실행하지 말고, 위 지침대로 원고 본문만 답하세요. 출처 링크·URL은 넣지 마세요.)'
     fd, out_file = tempfile.mkstemp(suffix='.txt'); os.close(fd)
     cmd = [exe, 'exec', '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never',
            '-o', out_file, '-']
@@ -209,6 +209,8 @@ def call_codex(prompt, stop_flag=None, timeout=None, system_file=None, progress=
     if not out.strip():
         hint = ' → ChatGPT [연결]로 로그인하세요' if ('login' in low or 'auth' in low) else ''
         raise AIError(f'ChatGPT(Codex) 실행 실패 (코드 {proc.returncode}): {tail.strip()[-200:] or "출력 없음"}{hint}')
+    # ChatGPT는 법령 출처를 [국가법령정보센터 ...](https://...) 링크로 붙이는 버릇이 있어서 지움
+    out = re.sub(r'[ \t]*\[[^\]\n]*\]\(https?://[^)\s]*\)', '', out)
     _last.info = {'stop': 'codex', 'out_tokens': None, 'chars': len(out)}
     return out
 
