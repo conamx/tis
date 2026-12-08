@@ -1217,6 +1217,7 @@ class OneNoteExporterGUI:
             '자동내보내기': bool(self.auto_export_var.get()),
             '자동다시쓰기': bool(self.autofix_var.get()),
             '한도대기': bool(self.wait_limit_var.get()),
+            '사례방식': self.source_var.get(),   # 엑셀 사례 / 직접 입력 — 프로젝트마다 기억
         }
 
     def _save_project_ui(self):
@@ -1257,7 +1258,8 @@ class OneNoteExporterGUI:
         wanted = {('진잠' if n == '진잠골프' else n) for n in (s.get('하단프리셋') or [])}   # 예전 이름 호환
         for var, (name, _) in zip(self.footer_preset_vars, FOOTER_PRESETS):
             var.set(name in wanted)
-        self.direct_hint.config(text=s.get('입력안내', ''))
+        hint = s.get('입력안내', '')
+        self.direct_hint.config(text=hint if '비워' in hint else (hint + '  (비워 두고 [생성]을 누르면 지침대로 알아서 씁니다)').strip())
         self.count_var.set(str(s.get('편수', 10)))
         self.footer_var.set(bool(s.get('하단구분선', False)))
         if s.get('계정'):
@@ -1267,9 +1269,10 @@ class OneNoteExporterGUI:
         self.wait_limit_var.set(bool(s.get('한도대기', True)))
         self._apply_section(s.get('원노트섹션', ''))
         self._loaded_project = p.name
-        if not s.get('엑셀사용', True):
-            self.source_var.set('direct')
-            self._on_source()
+        # 마지막으로 고른 방식 → 없으면 엑셀 안 쓰는 설정이거나 지침 자체 형식(사례 없이 뽑는 지침)이면 직접 입력
+        src = s.get('사례방식') or ('direct' if (not s.get('엑셀사용', True) or p.own_format) else 'excel')
+        self.source_var.set(src if src in ('excel', 'direct') else 'excel')
+        self._on_source()
         if CONFIG.get('last_project') != p.name:
             CONFIG['last_project'] = p.name
             app_config.save_config()
