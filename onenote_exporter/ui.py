@@ -159,6 +159,7 @@ CONTINUE_SEC = 60   # 계속 돌리기: 한 묶음 끝나고 다음 묶음 시�
 LIMIT_GRACE = 60   # 한도 초기화 시각 + 1분 뒤에 다시 시작
 RETRY_DELAYS = (60, 300, 900)   # 한도가 아닌 실패(네트워크·서버 혼잡·시간 초과): 1분 → 5분 → 15분 뒤 다시
 SCHEDULE_RETRY_SEC = 300        # 예약 시작 실패 시 다시 시도 간격
+STUCK_SEC = 180          # 진행 줄이 이만큼 안 바뀌면 멈춘 것으로 보고 원인 기록을 남김
 AUTO_RETRY_SEC = 1200           # 작업이 실패를 남기고 끝나면 이만큼 뒤 실패한 것만 자동으로 다시
 AUTO_RETRY_ROUNDS = 2
 
@@ -898,6 +899,7 @@ class OneNoteExporterGUI:
         self.prog_area = tk.Frame(lc, bg=C['white'])
         self.prog_area.pack(fill=tk.X, padx=12)
         self.prog_rows = {}
+        self.prog_beat = {}   # 줄마다 마지막으로 갱신된 시각 (멈춤 감지용)
         self.ai_log = tk.Text(lc, font=(F, 9), bg=C['white'], fg=C['subtext'], relief=tk.FLAT,
                               padx=12, pady=6, height=3, state=tk.DISABLED, wrap=tk.WORD,
                               highlightthickness=0)
@@ -1155,6 +1157,7 @@ class OneNoteExporterGUI:
             bar.place(x=0, y=0, relwidth=0.0, height=4)
             row = self.prog_rows[key] = (f, lb, bar)
         _, lb, bar = row
+        self.prog_beat[key] = time.time()
         lb.config(text=text)
         if frac is not None:
             bar.place(x=0, y=0, relwidth=max(0.0, min(1.0, frac)), height=4)
@@ -1834,15 +1837,43 @@ class OneNoteExporterGUI:
                 worker(a)
             finally:
                 busy[a] = False   # 예외로 죽어도 다른 계정이 기다리지 않게
-        ex_t = threading.Thread(target=exporter, daemon=True)
+        running = [True]
+
+        def watchdog():
+            """진행 줄이 한동안 안 바뀌면(작업 스레드가 어딘가에 걸림) 모든 스레드의 위치를 logs에 남김"""
+            import sys, traceback
+            dumped = set()
+            while running[0]:
+                time.sleep(min(30, STUCK_SEC / 3))
+                now = time.time()
+                for k in list(self.prog_rows):
+                    age = now - self.prog_beat.get(k, now)
+                    if age < (STUCK_SEC + 240 if k == 'export' else STUCK_SEC) or (k, int(self.prog_beat.get(k, 0))) in dumped:
+                        continue
+                    dumped.add((k, int(self.prog_beat.get(k, 0))))
+                    names = {t.ident: t.name for t in threading.enumerate()}
+                    dump = '\n\n'.join(f'--- {names.get(tid, tid)}\n' + ''.join(traceback.format_stack(fr))
+                                        for tid, fr in sys._current_frames().items())
+                    try:
+                        os.makedirs(app_config.LOG_DIR, exist_ok=True)
+                        fn = os.path.join(app_config.LOG_DIR, datetime.now().strftime('멈춤_%Y%m%d_%H%M%S.txt'))
+                        with open(fn, 'w', encoding='utf-8') as f:
+                            f.write(f'멈춘 줄: {k} · {int(age)}초째 그대로\n\n{dump}')
+                    except Exception:
+                        fn = '(저장 실패)'
+                    who = 'OneNote 넣기' if k == 'export' else _acc_name(k) if k in accounts else str(k)
+                    log(f'⚠ {who} 진행 표시가 {int(age) // 60}분째 그대로 — 원인 기록: logs\\{os.path.basename(fn)}', 'err')
+        threading.Thread(target=watchdog, daemon=True, name='감시').start()
+        ex_t = threading.Thread(target=exporter, daemon=True, name='OneNote 넣기')
         ex_t.start()
-        threads = [threading.Thread(target=run_worker, args=(a,), daemon=True) for a in accounts]
+        threads = [threading.Thread(target=run_worker, args=(a,), daemon=True, name=_acc_name(a)) for a in accounts]
         for t in threads:
             t.start()
         for t in threads:
             t.join()
         export_q.put(None)                # 남은 OneNote 넣기를 다 끝낸 뒤에 마무리 (계속 돌리기가 같은 사례를 또 집지 않게)
         ex_t.join()
+        running[0] = False
         while not q.empty():              # 계정이 멈춰서 못 쓴 사례
             try:
                 stats['failed'].append(q.get_nowait()[1])
