@@ -21,7 +21,7 @@ TABLE_ALIGN  = 'center'
 HEADING_STYLE = {1: 'h2', 2: 'h2', 3: 'h3', 4: 'h3', 5: 'h3', 6: 'h3'}
 HEADING_FONT_PT = {'h2': 18, 'h3': 14}                        # 표(텍스트 줄) 정렬: 'center' / 'left' / 'right'
 
-TITLE_CHARS_PER_LINE = 22    # 제목 한 줄에 들어가는 한글 글자 수(넉넉히 적게 잡음). 아직 겹치면 줄이세요.
+TITLE_CHARS_PER_LINE = 28    # 제목 한 줄에 들어가는 한글 글자 수 (실제 화면은 약 30자). 겹치면 줄이고, 공백이 크면 늘리세요.
 TITLE_LINE_HEIGHT    = 34    # 제목 한 줄 높이(pt)
 BODY_TOP_Y           = 86.4  # 제목이 한 줄일 때 본문 시작 위치(pt)
 TITLE_GAP            = 18    # 제목과 본문 사이 여유(pt)
