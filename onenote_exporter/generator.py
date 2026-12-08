@@ -161,8 +161,15 @@ def call_codex(prompt, stop_flag=None, timeout=None, system_file=None, progress=
     if system_file:
         with open(system_file, encoding='utf-8') as f:
             guide = f.read()
+    # 분량 규칙은 짧게 쓰는 Claude에 맞춘 '최소' 기준이라 ChatGPT는 그대로 따르면 너무 길어짐 → 위쪽 한도를 붙임
+    m = re.search(r'공백 제외 ([\d,]+)자 이상', guide + prompt)
+    cap = ''
+    if m:
+        mn = int(m.group(1).replace(',', ''))
+        cap = (f' 분량은 원고마다 서술문 공백 제외 {mn:,}~{int(mn * 1.45):,}자로 맞추고 그보다 길게 쓰지 마세요.'
+               ' 문단 수·문장 수 기준보다 이 글자 수가 우선입니다. 같은 뜻을 돌려 말하지 말고 문장은 짧게 쓰세요.')
     full = (guide + '\n\n---\n\n' if guide else '') + prompt + \
-        '\n\n(파일을 읽거나 명령을 실행하지 말고, 위 지침대로 원고 본문만 답하세요. 출처 링크·URL은 넣지 마세요.)'
+        '\n\n(파일을 읽거나 명령을 실행하지 말고, 위 지침대로 원고 본문만 답하세요. 출처 링크·URL은 넣지 마세요.' + cap + ')'
     fd, out_file = tempfile.mkstemp(suffix='.txt'); os.close(fd)
     cmd = [exe, 'exec', '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never',
            '-o', out_file, '-']
