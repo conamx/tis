@@ -2089,19 +2089,23 @@ class OneNoteExporterGUI:
                     continue   # 예) '사용'으로 시작 = 이미 올린 글 (ㅡ 지워진 것)
                 if q and q not in pg['title'] and q not in pg['case_no']:
                     continue
-                r = tk.Frame(inner, bg=C['white']); r.pack(fill=tk.X, pady=2)
+                if n:
+                    tk.Frame(inner, bg=C['bg'], height=1).pack(fill=tk.X)   # 줄 사이 얇은 구분선
+                r = tk.Frame(inner, bg=C['white']); r.pack(fill=tk.X, pady=3)
                 td = excel_source.title_date(pg['title'])
-                tk.Label(r, text=td or '날짜없음', font=(F, 9), bg=C['white'], width=8, anchor='w',
-                         fg=C['text'] if td else C['orange']).pack(side=tk.LEFT, padx=(8, 0))
+                tk.Label(r, text=td or '—', font=(F, 9), bg=C['white'], width=8, anchor='w',
+                         fg=C['text'] if td else '#94a3b8').pack(side=tk.LEFT, padx=(8, 0))
                 tk.Label(r, text=pg['case_no'] or '-', font=(F, 9), bg=C['white'], width=12,
                          anchor='w').pack(side=tk.LEFT, padx=(8, 0))
                 t = pg['title']
                 tk.Label(r, text=t[:44] + ('…' if len(t) > 44 else ''), font=(F, 9), bg=C['white'],
+                         fg=C['subtext'] if pg['link'] else C['text'],
                          width=46, anchor='w').pack(side=tk.LEFT, padx=(8, 0))
                 e = tk.Entry(r, font=(F, 9), width=30, relief=tk.FLAT, bg=C['bg'])
                 e.pack(side=tk.LEFT, ipady=3, padx=(8, 0))
                 if pg['link']:
-                    e.insert(0, pg['link']); e.config(state='disabled', disabledbackground=C['white'])
+                    e.insert(0, pg['link'])
+                    e.config(state='disabled', disabledbackground=C['white'], disabledforeground=C['subtext'])
                 else:
                     e.insert(0, st['typed'].get(pg['id'], ''))
                     def paste(e=e):
@@ -2109,7 +2113,8 @@ class OneNoteExporterGUI:
                             e.delete(0, tk.END); e.insert(0, w.clipboard_get().strip())
                         except Exception:
                             pass
-                    tk.Button(r, text='붙여넣기', command=paste, font=(F, 8), bg=C['light'],
+                    tk.Button(r, text='붙여넣기', command=paste, font=(F, 8), bg=C['white'], fg=C['accent'],
+                              activebackground=C['bg'], activeforeground=C['accent'], bd=0,
                               relief=tk.FLAT, padx=6, cursor='hand2').pack(side=tk.LEFT, padx=4)
                 rows.append((pg, e))
                 n += 1
@@ -2126,10 +2131,18 @@ class OneNoteExporterGUI:
             if not sec:
                 status.config(text='섹션을 고르세요.'); return
             remember()
-            status.config(text='OneNote에서 페이지 읽는 중… (페이지가 많으면 수십 초)', fg=C['orange'])
+            status.config(text='OneNote에서 페이지 목록 받는 중…', fg=C['orange'])
+            t0 = time.time()
+            def prog(i, n):
+                el = time.time() - t0
+                left = int(el / i * (n - i)) if i else 0
+                tail = f' · 남은 약 {left // 60}분 {left % 60:02d}초' if left >= 60 else (f' · 남은 약 {left}초' if left else '')
+                self._ui(lambda: status.winfo_exists() and status.config(
+                    text=f'OneNote에서 페이지 읽는 중 {i}/{n}{tail}  (한 번 읽은 페이지는 다음부터 바로 나옴)',
+                    fg=C['orange']))
             def work():
                 try:
-                    pages = self.onenote.list_pages(sec.id)
+                    pages = self.onenote.list_pages(sec.id, progress=prog)
                 except Exception as ex:
                     msg = str(ex)
                     self._ui(lambda: status.winfo_exists() and status.config(text=f'불러오기 실패: {msg[:80]}', fg=C['red']))

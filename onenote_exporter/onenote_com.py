@@ -186,30 +186,43 @@ def strip_title_dash(title):
     return re.sub(TITLE_DASH_RE, r'\1', title or '')
 
 
-# 섹션의 페이지마다: ID, 제목, 만든 시각, 본문 텍스트 앞부분(사건번호·로톡 링크 찾기용)을 JSON으로 저장
+# 섹션의 페이지마다: ID, 제목, 만든 시각, 본문 텍스트 앞부분(사건번호·로톡 링크 찾기용)을 JSON으로 저장.
+# 지난번에 읽은 뒤 안 바뀐 페이지(lastModifiedTime 같음)는 본문을 다시 읽지 않음(cached=1) → 두 번째부터 빠름.
+# 진행 상황은 __PROG__ 파일에 'i/n'으로 남김 (화면에 몇 개째인지 표시)
 PAGES_PS = (
     "$ErrorActionPreference='Stop'\n"
     "$sid=[System.IO.File]::ReadAllText(__SID__,[System.Text.Encoding]::UTF8).Trim()\n"
+    "$known=@{}\n"
+    "foreach($ln in [System.IO.File]::ReadAllLines(__CACHE__,[System.Text.Encoding]::UTF8)){ $p=$ln.Split([char]9); if($p.Length -eq 2){ $known[$p[0]]=$p[1] } }\n"
     "$on=New-Object -ComObject OneNote.Application\n"
     "[string]$h=''\n"
     "$on.GetHierarchy($sid,4,[ref]$h)\n"
     "$hd=[xml]$h\n"
     "$m=New-Object System.Xml.XmlNamespaceManager($hd.NameTable)\n"
     "$m.AddNamespace('one',$hd.DocumentElement.NamespaceURI)\n"
-    "$rows=@()\n"
-    "foreach($pg in $hd.SelectNodes('//one:Page',$m)){\n"
+    "$pages=@($hd.SelectNodes('//one:Page',$m))\n"
+    "$n=$pages.Count; $i=0\n"
+    "$rows=New-Object System.Collections.Generic.List[object]\n"
+    "foreach($pg in $pages){\n"
+    "  $i++\n"
+    "  if($i % 5 -eq 0 -or $i -eq $n){ [System.IO.File]::WriteAllText(__PROG__,\"$i/$n\") }\n"
+    "  $id=$pg.GetAttribute('ID'); $lm=$pg.GetAttribute('lastModifiedTime')\n"
+    "  $row=[pscustomobject]@{id=$id;title=$pg.GetAttribute('name');time=$pg.GetAttribute('dateTime');lm=$lm;head='';cached=0}\n"
+    "  if($known.ContainsKey($id) -and $known[$id] -eq $lm){ $row.cached=1; $rows.Add($row); continue }\n"
     "  [string]$x=''\n"
-    "  try{ $on.GetPageContent($pg.GetAttribute('ID'),[ref]$x,0) }catch{ continue }\n"
+    "  try{ $on.GetPageContent($id,[ref]$x,0) }catch{ continue }\n"
     "  $d=[xml]$x\n"
     "  $m2=New-Object System.Xml.XmlNamespaceManager($d.NameTable)\n"
     "  $m2.AddNamespace('one',$d.DocumentElement.NamespaceURI)\n"
     "  $ts=@($d.SelectNodes('//one:Outline//one:T',$m2) | Select-Object -First 6 | ForEach-Object { $_.InnerText })\n"
-    "  $rows+=[pscustomobject]@{id=$pg.GetAttribute('ID');title=$pg.GetAttribute('name');"
-    "time=$pg.GetAttribute('dateTime');head=($ts -join [string][char]30)}\n"
+    "  $row.head=($ts -join [string][char]30)\n"
+    "  $rows.Add($row)\n"
     "}\n"
-    "$json=ConvertTo-Json -InputObject @($rows) -Depth 3\n"
+    "$json=ConvertTo-Json -InputObject @($rows.ToArray()) -Depth 3\n"
     "[System.IO.File]::WriteAllText(__OUT__,$json,[System.Text.Encoding]::UTF8)\n"
 )
+
+PAGE_CACHE_STALL = 180   # 이 시간 동안 한 페이지도 못 읽으면 멈춘 것으로 보고 끊음 (전체 시간 제한은 없음)
 
 
 _URL_HREF = re.compile(r'href\s*=\s*["\']?(https?://[^"\'\s>]+)', re.I)
@@ -597,24 +610,70 @@ class OneNoteManager:
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
-    def list_pages(self, section_id):
+    def list_pages(self, section_id, progress=None):
         """섹션의 페이지 목록 + 각 페이지의 사건번호·로톡 링크를 OneNote에서 직접 읽는다.
         매크로를 껐다 켜도, 예전에 만든 페이지여도 언제든 쓸 수 있게 하기 위함.
+        안 바뀐 페이지는 page_cache.json에 남겨 둔 본문 앞부분을 씀. progress(i, n) 으로 진행 알림.
         반환: [{'id','title','time','case_no','link'}] (OneNote 페이지 목록과 같은 순서)"""
+        import json, time as _t
+        from app_config import APP_DIR
         if not section_id:
             section_id = self.section_id or self.get_first_section_id()
+        cache_path = os.path.join(APP_DIR, 'page_cache.json')
+        try:
+            cache = json.loads(Path(cache_path).read_text(encoding='utf-8'))
+        except Exception:
+            cache = {}
         tmp = tempfile.mkdtemp(prefix='on_pages_')
         try:
             sf = os.path.join(tmp, 'sid.txt'); of = os.path.join(tmp, 'out.json'); ps1 = os.path.join(tmp, 'l.ps1')
+            cf = os.path.join(tmp, 'cache.txt'); pf = os.path.join(tmp, 'prog.txt')
             Path(sf).write_text(section_id, encoding='utf-8')
-            Path(ps1).write_text(PAGES_PS.replace('__SID__', self._q(sf)).replace('__OUT__', self._q(of)),
+            Path(cf).write_text('\n'.join(f"{k}\t{v.get('lm', '')}" for k, v in cache.items()), encoding='utf-8')
+            Path(ps1).write_text(PAGES_PS.replace('__SID__', self._q(sf)).replace('__OUT__', self._q(of))
+                                 .replace('__CACHE__', self._q(cf)).replace('__PROG__', self._q(pf)),
                                  encoding='utf-8-sig')
-            self._run_ps_file(ps1, timeout=_DEFAULT_TIMEOUT)
-            import json
+            proc = subprocess.Popen(
+                ['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            last, last_t = '', _t.time()
+            while True:
+                try:
+                    out, err = proc.communicate(timeout=1)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+                try:
+                    cur = Path(pf).read_text(encoding='utf-8').strip()
+                except Exception:
+                    cur = ''
+                if cur != last:
+                    last, last_t = cur, _t.time()
+                    if progress and '/' in cur:
+                        try:
+                            progress(*map(int, cur.split('/')))
+                        except Exception:
+                            pass
+                elif _t.time() - last_t > PAGE_CACHE_STALL:
+                    proc.kill()
+                    raise RuntimeError(f'OneNote가 {PAGE_CACHE_STALL // 60}분 동안 응답이 없습니다 '
+                                       f'({last or "시작 전"}에서 멈춤). OneNote를 한 번 열어 둔 뒤 다시 불러오세요.')
+            if proc.returncode != 0:
+                raise RuntimeError(f"PowerShell 실행 실패 (코드 {proc.returncode}): {(self._dec(err) or self._dec(out)).strip()[:300]}")
             raw = Path(of).read_text(encoding='utf-8-sig').strip()
             data = json.loads(raw) if raw else []
             if isinstance(data, dict):
                 data = [data]
+            for r in data:
+                if r.get('cached') and r.get('id') in cache:
+                    r['head'] = cache[r['id']].get('head', '')
+                else:
+                    cache[r.get('id', '')] = {'lm': r.get('lm', ''), 'head': r.get('head', '')}
+            try:
+                Path(cache_path).write_text(json.dumps(cache, ensure_ascii=False), encoding='utf-8')
+            except Exception:
+                pass
             return parse_page_rows(data)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)

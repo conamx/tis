@@ -14,3 +14,6 @@ dist/
 사용기록.csv
 claude_account2/
 업로드기록.xlsx
+
+# 링크 기록 창 페이지 캐시 (사건번호 포함)
+page_cache.json
