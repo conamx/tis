@@ -192,7 +192,7 @@ class OneNoteExporterGUI:
         self.root = root
         self._uiq = queue.Queue()
         self.root.after(100, self._pump_ui)
-        self.root.title('OneNote 글 내보내기')
+        self.root.title('OneNote 글 내보내기  ·  v3.3')
         self.root.geometry('860x760')
         self.root.minsize(640, 500)
         self.root.configure(bg=C['bg'])
@@ -763,7 +763,7 @@ class OneNoteExporterGUI:
             self.ai_win.deiconify(); self.ai_win.lift(); return
         win = tk.Toplevel(self.root)
         self.ai_win = win
-        win.title('AI 원고 생성  ·  v3.2')
+        win.title('AI 원고 생성  ·  v3.3')
         win.geometry('860x880')
         win.minsize(640, 540)
         win.configure(bg=C['bg'])
@@ -2442,7 +2442,7 @@ class OneNoteExporterGUI:
         if not st['pages'] and hooks is None:
             messagebox.showwarning('제목 일괄 변경', '페이지를 먼저 불러오세요.', parent=parent); return
         w = tk.Toplevel(parent)
-        w.title('제목 일괄 변경'); w.geometry('820x560'); w.configure(bg=C['bg']); w.transient(parent)
+        w.title('제목 일괄 변경  ·  v3.3'); w.geometry('820x560'); w.configure(bg=C['bg']); w.transient(parent)
         top = self._card(w, '제목 일괄 변경' + (f'  ·  {section}' if section else ''))
         w.lift(); w.focus_force()
         mode = tk.StringVar(value='date')
