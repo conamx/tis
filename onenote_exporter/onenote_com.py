@@ -208,7 +208,7 @@ PAGES_PS = (
     "  $i++\n"
     "  if($i % 5 -eq 0 -or $i -eq $n){ [System.IO.File]::WriteAllText(__PROG__,\"$i/$n\") }\n"
     "  $id=$pg.GetAttribute('ID'); $lm=$pg.GetAttribute('lastModifiedTime')\n"
-    "  $row=[pscustomobject]@{id=$id;title=$pg.GetAttribute('name');time=$pg.GetAttribute('dateTime');lm=$lm;head='';cached=0;skipped=0}\n"
+    "  $row=[pscustomobject]@{id=$id;title=$pg.GetAttribute('name');time=$pg.GetAttribute('dateTime');lm=$lm;head='';links='';cached=0;skipped=0}\n"
     # 목록에서 숨길 페이지(이미 올린 '사용…' 글, ㅡㅡㅡ 구분선)는 본문을 안 읽음 → 첫 로딩이 훨씬 빠름
     "  $t=$row.title.TrimStart()\n"
     "  if($t -match '^[ㅡ\\-─ ]*$' -or @($skip | Where-Object { $t.StartsWith($_) }).Count -gt 0){ $row.skipped=1; $rows.Add($row); continue }\n"
@@ -220,6 +220,8 @@ PAGES_PS = (
     "  $m2.AddNamespace('one',$d.DocumentElement.NamespaceURI)\n"
     "  $ts=@($d.SelectNodes('//one:Outline//one:T',$m2) | Select-Object -First 6 | ForEach-Object { $_.InnerText })\n"
     "  $row.head=($ts -join [string][char]30)\n"
+    # 본문 어디든 주소가 들어 있는 줄 (다른 링크 검사용)
+    "  $row.links=(@($d.SelectNodes('//one:Outline//one:T',$m2) | ForEach-Object { $_.InnerText } | Where-Object { $_ -match 'https?://' } | Select-Object -First 40) -join [string][char]30)\n"
     "  $rows.Add($row)\n"
     "}\n"
     "$json=ConvertTo-Json -InputObject @($rows.ToArray()) -Depth 3\n"
@@ -244,6 +246,19 @@ def _find_link(seg):
     return html.unescape(m.group(1) if m.lastindex else m.group(0)).rstrip('.,)')
 
 
+def all_links(text):
+    """본문 줄(HTML)들에서 주소를 모두 뽑기 (<a href>와 글자로 적힌 주소, 중복 제거)"""
+    import html
+    out = []
+    for seg in (text or '').split('\x1e'):
+        found = _URL_HREF.findall(seg) + _URL_TEXT.findall(re.sub(r'<[^>]+>', ' ', seg))
+        for u in found:
+            u = html.unescape(u).rstrip('.,)')
+            if u not in out:
+                out.append(u)
+    return out
+
+
 def parse_page_rows(data):
     """PAGES_PS 결과 → 사건번호·링크를 뽑아 정리 (OneNote 순서 그대로).
     링크는 본문 맨 위쪽(사건번호 줄 위, 또는 처음 세 줄)에 있는 주소 — 매크로로 넣었든, 직접 붙여넣었든,
@@ -265,7 +280,8 @@ def parse_page_rows(data):
         rows.append({'id': r.get('id', ''), 'title': (r.get('title') or '').strip(),
                      'time': r.get('time') or '',
                      'case_no': cm.group(1).replace(' ', '') if cm else '',
-                     'link': link, 'skipped': bool(r.get('skipped'))})
+                     'link': link, 'skipped': bool(r.get('skipped')),
+                     'urls': [u for u in all_links(r.get('links') or '') if u != link]})
     return rows   # OneNote 페이지 목록과 같은 순서 (한 번에 붙여넣기가 위에서부터 맞게 들어가도록)
 
 
@@ -634,7 +650,9 @@ class OneNoteManager:
             cf = os.path.join(tmp, 'cache.txt'); pf = os.path.join(tmp, 'prog.txt'); kf = os.path.join(tmp, 'skip.txt')
             Path(kf).write_text('\n'.join(x.strip() for x in skip_prefixes if x.strip()), encoding='utf-8')
             Path(sf).write_text(section_id, encoding='utf-8')
-            Path(cf).write_text('\n'.join(f"{k}\t{v.get('lm', '')}" for k, v in cache.items()), encoding='utf-8')
+            # 'links'가 없는 옛 캐시는 다시 읽게 함
+            Path(cf).write_text('\n'.join(f"{k}\t{v.get('lm', '')}" for k, v in cache.items() if 'links' in v),
+                                encoding='utf-8')
             Path(ps1).write_text(PAGES_PS.replace('__SID__', self._q(sf)).replace('__OUT__', self._q(of))
                                  .replace('__CACHE__', self._q(cf)).replace('__PROG__', self._q(pf))
                                  .replace('__SKIP__', self._q(kf)),
@@ -676,8 +694,10 @@ class OneNoteManager:
                     continue
                 if r.get('cached') and r.get('id') in cache:
                     r['head'] = cache[r['id']].get('head', '')
+                    r['links'] = cache[r['id']].get('links', '')
                 else:
-                    cache[r.get('id', '')] = {'lm': r.get('lm', ''), 'head': r.get('head', '')}
+                    cache[r.get('id', '')] = {'lm': r.get('lm', ''), 'head': r.get('head', ''),
+                                              'links': r.get('links', '')}
             try:
                 Path(cache_path).write_text(json.dumps(cache, ensure_ascii=False), encoding='utf-8')
             except Exception:

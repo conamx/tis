@@ -2423,6 +2423,17 @@ class OneNoteExporterGUI:
                         ui['loaded']()
                 self._ui(done)
             threading.Thread(target=work, daemon=True).start()
+        def scan(progress, done, failed):
+            """본문 정리용: 모든 페이지 본문을 읽어 링크 목록 받기 (한 번 읽은 페이지는 캐시)"""
+            def work():
+                try:
+                    pages = self.onenote.list_pages(sec.id, progress=progress)
+                except Exception as ex:
+                    msg = str(ex)[:120]
+                    self._ui(lambda: failed(msg)); return
+                self._ui(lambda: done(pages))
+            threading.Thread(target=work, daemon=True).start()
+        ui['scan'] = scan
         self._title_bulk(self.root, st, load_pages, hooks=ui, section=self.section_var.get())
         load_pages()
 
@@ -2472,6 +2483,10 @@ class OneNoteExporterGUI:
         tk.Entry(r3, textvariable=f_var, font=(F, 9), width=24, relief=tk.FLAT, bg=C['bg']
                  ).pack(side=tk.LEFT, ipady=3)
         self._small_btn(r3, '전체 해제', lambda: set_all(False)).pack(side=tk.RIGHT)
+        def rescan():
+            st['extra'] = None; st['scan_msg'] = ''
+            mode.set('fix'); switch()
+        self._small_btn(r3, '링크 다시 검사', rescan).pack(side=tk.RIGHT, padx=(0, 12))
         self._small_btn(r3, '전체 선택', lambda: set_all(True)).pack(side=tk.RIGHT, padx=4)
         # 체크 목록 (바꿀 것만 골라서)
         lf = tk.Frame(w, bg=C['white'], highlightbackground=C['light'], highlightthickness=1)
@@ -2514,9 +2529,17 @@ class OneNoteExporterGUI:
                 hint = (f'페이지 {len(st["pages"])}개 · 바꿀 날짜를 넣으세요 (예: 11/30 → 12/01).'
                         if not b_var.get().strip() else
                         '날짜 형식을 확인하세요 (예: 11/25).' if not (new and old_ok) else '')
-            elif mode.get() == 'fix':   # 제목은 그대로, 본문의 출처 링크 지우기 + 본문 위치 맞추기
-                cands = [(pg, pg['title']) for pg in st['pages']]
-                hint = ''
+            elif mode.get() == 'fix':   # 로톡 링크·하단 문구 말고 다른 링크가 남은 페이지만
+                extra = st.get('extra')
+                if extra is None:
+                    cands = []
+                    hint = st.get('scan_msg') or '본문의 링크를 검사합니다…'
+                    if not st.get('scanning'):
+                        start_scan()
+                else:
+                    cands = [(pg, ' · '.join(extra[pg['id']][:2]) + (f'  외 {len(extra[pg["id"]]) - 2}개' if len(extra[pg['id']]) > 2 else ''))
+                             for pg in st['pages'] if extra.get(pg['id'])]
+                    hint = '' if cands else '로톡 링크·하단 문구 말고 다른 링크가 있는 페이지가 없습니다.'
             else:
                 a, b = c_var.get(), d_var.get()
                 cands = []
@@ -2553,7 +2576,7 @@ class OneNoteExporterGUI:
                 txt = tk.Frame(row, bg=C['white']); txt.pack(side=tk.LEFT, fill=tk.X)
                 tk.Label(txt, text=pg['title'], font=(F, 9), bg=C['white'], fg=C['subtext'], anchor='w'
                          ).pack(anchor='w')
-                tk.Label(txt, text=('→ 출처 링크 지우기 · 제목 아래 공백 맞추기' if mode.get() == 'fix' else '→ ' + nt),
+                tk.Label(txt, text=('→ 다른 링크: ' + nt if mode.get() == 'fix' else '→ ' + nt),
                          font=(F, 9), bg=C['white'], fg=C['accent'], anchor='w').pack(anchor='w')
                 plan.append((pg, nt, v))
             cv.yview_moveto(0)
@@ -2591,6 +2614,28 @@ class OneNoteExporterGUI:
                 self._ui(done)
             threading.Thread(target=work, daemon=True).start()
 
+        footer_urls = {u for _, lines in FOOTER_PRESETS for ln, _ in lines for u in re.findall(r'https?://\S+', ln)}
+
+        def start_scan():
+            if not (hooks and hooks.get('scan')):
+                st['extra'] = {}; return
+            st['scanning'] = True
+            def prog(i, n):
+                st['scan_msg'] = f'본문의 링크 검사 중 {i}/{n} (처음 한 번만 오래 걸림)'
+                if w.winfo_exists() and mode.get() == 'fix':
+                    status.config(text=st['scan_msg'], fg=C['orange'])
+            def done(pages):
+                st['scanning'] = False
+                st['extra'] = {p['id']: [u for u in p.get('urls', []) if u not in footer_urls] for p in pages}
+                if w.winfo_exists():
+                    preview()
+            def failed(msg):
+                st['scanning'] = False; st['scan_msg'] = f'링크 검사 실패: {msg}'
+                if w.winfo_exists():
+                    status.config(text=st['scan_msg'], fg=C['red'])
+            self._ui(lambda: status.config(text='본문의 링크 검사 중…', fg=C['orange']))
+            hooks['scan'](lambda i, n: self._ui(lambda: prog(i, n)), done, failed)
+
         def fix(todo):
             if not messagebox.askyesno('본문 정리', f'체크한 {len(todo)}개 페이지에서\n'
                                        '· [국가법령정보센터 …](https://…) 출처 링크를 지우고\n'
@@ -2610,8 +2655,10 @@ class OneNoteExporterGUI:
                 def done():
                     self._log(msg, 'warn' if fail else 'ok')
                     if w.winfo_exists():
+                        for pg, _ in todo:   # 지운 [글자](주소) 링크는 목록에서 빼고, 남은 건 그대로 보여줌
+                            st.get('extra', {}).pop(pg['id'], None)
                         preview()
-                        status.config(text=msg, fg=C['orange'] if fail else C['green'])
+                        status.config(text=msg + ' · [링크 다시 검사]로 남은 링크 확인', fg=C['orange'] if fail else C['green'])
                 self._ui(done)
             threading.Thread(target=work, daemon=True).start()
 
