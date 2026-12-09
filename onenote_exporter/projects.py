@@ -282,6 +282,32 @@ def join_articles(arts):
     return '\n\n'.join(f'# {n}\n{b.strip()}' for n, b in arts) + '\n'
 
 
+# 지침 자체 형식 원고의 구분 줄: 글1 / # 글1 / **글 1** / # 1
+OWN_LABEL_RE = (r'(?m)^[ \t]*(?:\*\*)?[ \t]*(?:#{1,3}[ \t]*(?:글[ \t]*)?|글[ \t]*)(\d{1,2})'
+                r'[ \t]*(?:\*\*)?[ \t]*:?[ \t]*$')
+
+
+def split_own(text):
+    """지침 자체 형식 원고 → [(번호, 본문), ...] (라벨 줄 기준)"""
+    parts = re.split(OWN_LABEL_RE, text or '')
+    return [(parts[i], parts[i + 1]) for i in range(1, len(parts) - 1, 2)]
+
+
+def join_own(arts):
+    return '\n\n'.join(f'글{n}\n{b.strip()}' for n, b in arts) + '\n'
+
+
+def own_title(body):
+    """지침 형식 원고 1편의 제목 ('제목:' 줄, 없으면 첫 줄)"""
+    m = re.search(r'(?m)^[ \t]*(?:\*\*)?제목[ \t]*[:：][ \t]*(?:\*\*)?[ \t]*(.+)$', body or '')
+    return m.group(1).strip().strip('*').strip() if m else next((l.strip() for l in (body or '').split('\n') if l.strip()), '')
+
+
+def banned_hits(body, project):
+    """원고 1편에 들어간 금지문구 목록"""
+    return [w for w in (project.settings.get('검사') or {}).get('금지문구', []) if w and w in body]
+
+
 def save_settings(project, updates):
     """화면에서 바꾼 값을 프로젝트 설정.json에 자동 저장 (다른 키는 그대로 둠)."""
     p = os.path.join(project.folder, SETTINGS)

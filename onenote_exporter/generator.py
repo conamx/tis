@@ -548,18 +548,32 @@ def rewrite_one(project, case_text, num, old_article, other_titles, problems=Non
                 stop_flag=None, account=None, progress=None):
     """원고 1편만 다시 쓰기. 같은 사건의 다른 원고 제목을 알려줘서 겹치지 않게 한다.
     10편을 통째로 다시 쓰는 것보다 사용량이 약 1/10."""
-    old_title = (old_article or '').strip().split('\n')[0]
-    extra = [f'[다시 쓰기 요청] 위 사건으로 이미 원고 {project.settings.get("편수", 10)}편을 썼다. '
-             f'그중 # {num} 원고 1편만 새로 써라. 출력은 `# {num}` 줄로 시작하는 원고 1편뿐이다.',
-             f'- 기존 # {num} 제목: {old_title}',
-             '- 제목 접두어 종류(전문변호사/변호사)와 원고 유형은 기존 # {0}과 같게 유지하고, '
-             '내용·구성·표현은 새로 쓴다.'.format(num)]
+    own = project.own_format
+    lab = f'글{num}' if own else f'# {num}'
+    if own:
+        from projects import own_title
+        old_title = own_title(old_article)
+    else:
+        old_title = (old_article or '').strip().split('\n')[0]
+    extra = [f'[다시 쓰기 요청] 위 지시로 이미 원고 {project.settings.get("편수", 10)}편을 썼다. '
+             f'그중 {lab} 원고 1편만 새로 써라. 출력은 `{lab}` 줄로 시작하는 원고 1편뿐이다.',
+             f'- 기존 {lab} 제목: {old_title}']
+    if not own:
+        extra.append('- 제목 접두어 종류(전문변호사/변호사)와 원고 유형은 기존 # {0}과 같게 유지하고, '
+                     '내용·구성·표현은 새로 쓴다.'.format(num))
+    else:
+        extra.append(f'- 주제·키워드는 기존 {lab}과 같게 유지하고, 내용·구성·표현은 새로 쓴다.')
     if problems:
         extra.append('- 기존 원고의 문제(반드시 고칠 것): ' + ' / '.join(problems))
     if other_titles:
         extra.append('- 다른 원고 제목(겹치지 않게): ' + ' | '.join(other_titles))
     text = generate(project, case_text, stop_flag=stop_flag, account=account,
                     progress=progress, single=num, extra='\n'.join(extra))
+    if own:
+        from projects import OWN_LABEL_RE   # 함수 안 import: 순환 import 방지
+        m = re.search(OWN_LABEL_RE, text)
+        body = text[m.end():] if m else text
+        return f'글{num}\n' + body.strip() + '\n'
     m = re.search(r'(?m)^#[ \t]+\d+[ \t]*$', text)
     body = text[m.end():] if m else text
     return f'# {num}\n' + body.strip() + '\n'

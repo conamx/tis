@@ -1800,6 +1800,29 @@ class OneNoteExporterGUI:
                                 log(f'{tag} — # {num} 다시 쓰기 실패: {e}', 'err')
                         text = proj.join_articles(arts_raw)
                         issues = proj.check_output(text, p, case_id)
+                # 지침 자체 형식: 금지문구 걸린 글만 다시 쓰기 (1회)
+                if opts['autofix'] and own:
+                    arts_raw = proj.split_own(text)
+                    bad = {n: proj.banned_hits(b, p) for n, b in arts_raw}
+                    bad = {n: w for n, w in bad.items() if w}
+                    for num, words in bad.items():
+                        if self.gen_stop.is_set():
+                            break
+                        log(f'{tag} — 글{num} 다시 쓰기 (금지문구 "{words[0]}")', 'warn')
+                        try:
+                            new = generator.rewrite_one(
+                                p, case_text, num, dict(arts_raw).get(num, ''),
+                                [proj.own_title(b) for n, b in arts_raw if n != num],
+                                [f'금지 문구 "{w}" 포함 — 절대 쓰지 말 것' for w in words],
+                                stop_flag=self.gen_stop, account=account,
+                                progress=progress_fn(key, f'{tag} 글{num} 다시 쓰기', time.time(), 1))
+                            nb = proj.split_own(new)
+                            if nb:
+                                arts_raw = [(n, nb[0][1] if n == num else b) for n, b in arts_raw]
+                        except Exception as e:
+                            log(f'{tag} — 글{num} 다시 쓰기 실패: {e}', 'err')
+                    if bad:
+                        text = proj.join_own(arts_raw)
                 for num, msg in issues:
                     log(f'  ⚠ {"# " + num + " " if num else ""}{msg}', 'warn')
 
