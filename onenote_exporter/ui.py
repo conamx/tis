@@ -197,6 +197,7 @@ class OneNoteExporterGUI:
         self.root.minsize(640, 500)
         self.root.configure(bg=C['bg'])
         self.root.resizable(True, True)
+        self.root.protocol('WM_DELETE_WINDOW', self._on_close)
 
         self.articles     = []
         self.check_vars   = []  
@@ -1541,6 +1542,14 @@ class OneNoteExporterGUI:
         # 작업 스레드에서 tkinter를 직접 부르면 화면이 멈출 수 있어 → 큐에 넣고 화면 스레드가 꺼내 실행
         self._uiq.put(fn)
 
+    def _on_close(self):
+        """원고 생성 중에 실수로 닫으면 쓰던 원고·OneNote 넣기 대기 원고가 날아가므로 한 번 묻기"""
+        if self.generating and not messagebox.askyesno(
+                '종료', '원고를 만드는 중입니다.\n지금 닫으면 쓰던 원고와 OneNote에 넣을 차례를 기다리는 원고는 '
+                'OneNote에 들어가지 않습니다 (받은 원고는 결과 폴더에 남음).\n\n그래도 닫을까요?'):
+            return
+        self.root.destroy()
+
     def _pump_ui(self):
         try:
             while True:
@@ -1810,6 +1819,11 @@ class OneNoteExporterGUI:
                     return
                 if own and len(arts) != per:
                     log(f'  ⚠ 원고 {len(arts)}편 (목표 {per}편)', 'warn')
+                if own:   # 지침 자체 형식: 번호별 검사는 못 하지만 금지문구는 알려 줌
+                    for wd in (p.settings.get('검사') or {}).get('금지문구', []):
+                        hit = [a['title'][:20] for a in arts if wd and wd in a.get('title', '') + a.get('raw_content', '')]
+                        if hit:
+                            log(f'  ⚠ 금지문구 "{wd}" {len(hit)}편: {", ".join(hit[:3])}{" …" if len(hit) > 3 else ""}', 'warn')
                 meta = case_meta(case, case_text)
                 group = f'{stamp}_{safe}'
                 for a in arts:
