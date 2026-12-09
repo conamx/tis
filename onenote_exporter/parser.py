@@ -76,6 +76,8 @@ _TITLE_PATTERNS = [
     r'\*\*제목:\*\*\s*(.+)',
     r'제목:\s*(.+)',
     r'---\n+# (.+)\n',
+    # 글N 바로 다음 줄이 ## / ### 헤딩이면 그게 제목
+    r'\A\s*#{2,3}[ \t]+(.+)\n',
     # # 제목 (단독 # 헤딩)
     r'(?m)^# (.+)\n',
     # **볼드 제목** 단독 줄 (숫자. 로 시작하는 목차 항목 제외)
@@ -903,7 +905,20 @@ class ArticleParser:
     def parse(text):
         arts = ArticleParser._parse(text)
         for a in arts:   # '제목: …' 라벨이 제목에 딸려 오면 떼어 냄
-            a['title'] = re.sub(r'^\s*(?:\*\*)?제목\s*[:：]\s*(?:\*\*)?\s*', '', a.get('title', '')).strip()
+            a['title'] = re.sub(r'^\s*(?:\*\*)?(?:제목\s*[:：]|\[제목\]|【제목】)\s*(?:\*\*)?\s*', '',
+                                a.get('title', '')).strip()
+            # 목차·요약문·소제목 구조가 없는 지침 형식 → 마크다운 블록으로 (## 소제목·목록이 글자 그대로 찍히지 않게)
+            if a.get('blocks') is None and not (a.get('toc') or a.get('summary')) and (
+                    not a.get('sections') or re.search(r'(?m)^#{1,6}\s', a.get('raw_content', ''))):
+                body = a.get('raw_content', '')
+                lines = body.split('\n')
+                k = next((i for i, l in enumerate(lines) if l.strip()), None)
+                if k is not None and re.sub(r'^\s*#{1,6}\s*|\*\*|^\s*(?:제목\s*[:：]|\[제목\]|【제목】)\s*', '',
+                                            lines[k]).strip() == a['title']:
+                    body = '\n'.join(lines[k + 1:])   # 본문 맨 앞의 제목 줄은 페이지 제목과 겹침
+                body = re.sub(r'(?m)^[ \t]*(?:\[본문\]|【본문】|본문\s*[:：])[ \t]*\n?', '', body)
+                a['raw_content'] = body
+                a['blocks'] = _parse_md_blocks(body)
         return arts
 
     @staticmethod
@@ -911,10 +926,11 @@ class ArticleParser:
         if not text or not text.strip():
             return []
         text = _normalize_invisible_chars(text)
-        # '제목:' 라벨을 쓰는 지침 형식이면 원고 구분 줄(# 1 / # 글1 / **글 1** / 글 1 …)을 '글N'으로 통일
-        if re.search(r'(?m)^[ \t]*(?:\*\*)?제목[ \t]*[:：]', text):
-            text = re.sub(r'(?m)^[ \t]*(?:#{1,3}[ \t]*)?(?:\*\*)?[ \t]*글[ \t]*(\d{1,2})[ \t]*(?:\*\*)?[ \t]*:?[ \t]*$',
-                          r'글\1', text)
+        # 원고 구분 줄(## 글1 / **글 1** / 글 1: …)은 지침 형식과 상관없이 '글N'으로 통일
+        text = re.sub(r'(?m)^[ \t]*(?:#{1,3}[ \t]*)?(?:\*\*)?[ \t]*글[ \t]*(\d{1,2})[ \t]*(?:\*\*)?[ \t]*:?[ \t]*$',
+                      r'글\1', text)
+        # '제목:' 라벨을 쓰는 형식이면 '# 1' 번호줄도 '글N'으로 (니케식 '# 1' 원고는 그대로)
+        if re.search(r'(?m)^[ \t]*(?:\*\*)?(?:제목[ \t]*[:：]|\[제목\])', text):
             text = re.sub(r'(?m)^[ \t]*#{1,3}[ \t]*(\d{1,2})[ \t]*$', r'글\1', text)
 
         # 마크다운형 원고 ("# 1" 번호줄)는 전용 파서로 처리

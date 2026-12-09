@@ -223,6 +223,7 @@ class OneNoteExporterGUI:
         self.cases        = {}
         self.case_rows    = {}
         self.gen_stop     = threading.Event()
+        self.gen_soft     = threading.Event()   # [중지] '지금 것까지만': 새 사례를 안 잡음
         self.generating   = False
 
         self._build()
@@ -1524,6 +1525,7 @@ class OneNoteExporterGUI:
         }
         self.generating = True
         self.gen_stop.clear()
+        self.gen_soft.clear()
         _keep_awake(True)
         self.gen_btn.config(state=tk.DISABLED, text='생성 중…')
         self.stop_btn.config(state=tk.NORMAL)
@@ -1533,10 +1535,26 @@ class OneNoteExporterGUI:
         return True
 
     def _stop_generate(self):
-        self.gen_stop.set()
-        self.continuous = None   # 중지 = 계속 돌리기도 끝
+        par = self.ai_win if self.ai_win and self.ai_win.winfo_exists() else self.root
+        if not self.gen_soft.is_set():
+            ans = messagebox.askyesnocancel(
+                '중지', '지금 쓰고 있는 글까지 마치고 멈출까요?\n\n'
+                '예: 쓰는 중인 글은 끝까지 써서 OneNote에 넣고, 새 사례는 시작하지 않음\n'
+                '아니요: 바로 멈춤 (쓰던 글은 버려짐, 쓴 사용량도 날아감)', parent=par)
+            if ans is None:
+                return
+            self.continuous = None   # 중지 = 계속 돌리기도 끝
+            self.sched_lbl.config(text='')
+            if ans:
+                self.gen_soft.set()
+                self._ai_log_msg('중지 예약 — 지금 쓰는 글까지 마치고 멈춥니다 (바로 멈추려면 [중지]를 한 번 더)', 'warn')
+                return
+        elif not messagebox.askyesno('중지', '지금 쓰는 글도 버리고 바로 멈출까요?', parent=par):
+            return
+        self.continuous = None
         self.sched_lbl.config(text='')
-        self._ai_log_msg('중지 요청 — 진행 중인 건이 끝나면 멈춥니다', 'warn')
+        self.gen_stop.set()
+        self._ai_log_msg('바로 중지 — 쓰던 글은 버리고 멈춥니다', 'warn')
 
     def _ui(self, fn):
         # 작업 스레드에서 tkinter를 직접 부르면 화면이 멈출 수 있어 → 큐에 넣고 화면 스레드가 꺼내 실행
@@ -1668,7 +1686,7 @@ class OneNoteExporterGUI:
                 busy[account] = False
                 if opts['wait_limit'] and self._wait_limit(
                         key, _acc_name(account), resets_at, log,
-                        give_up=lambda: q.empty() and not any(busy.values())):
+                        give_up=lambda: self.gen_soft.is_set() or (q.empty() and not any(busy.values()))):
                     stats['wait'] += 1
                     log(f'{_acc_name(account)} — 한도 풀림, 다시 합류', 'ok')
                     return True
@@ -1678,6 +1696,10 @@ class OneNoteExporterGUI:
                 return False
 
             while not self.gen_stop.is_set():
+                if self.gen_soft.is_set():   # 지금 것까지만: 새 사례는 안 잡음
+                    busy[account] = False
+                    self._ui(lambda: self._prog_clear(key))
+                    return
                 busy[account] = True
                 try:
                     idx, job = q.get_nowait()
@@ -1940,7 +1962,10 @@ class OneNoteExporterGUI:
         running[0] = False
         while not q.empty():              # 계정이 멈춰서 못 쓴 사례
             try:
-                stats['failed'].append(q.get_nowait()[1])
+                j = q.get_nowait()[1]
+                if (self.gen_stop.is_set() or self.gen_soft.is_set()) and len(j) < 5:
+                    j = tuple(j[:3]) + ((j[3] if len(j) > 3 else ''), '[중지]로 안 씀')
+                stats['failed'].append(j)
             except Exception:
                 break
         stats['end'] = datetime.now()
@@ -1956,7 +1981,7 @@ class OneNoteExporterGUI:
         end = time.time() + seconds
         at = datetime.fromtimestamp(end).strftime('%H:%M')
         while time.time() < end:
-            if self.gen_stop.is_set():
+            if self.gen_stop.is_set() or self.gen_soft.is_set():
                 return False
             left = int(end - time.time())
             self._ui(lambda left=left: self._prog_set(key, f'{label} · {at}에 다시 시작 (남은 {left // 60}분 {left % 60:02d}초)', 0.0))
@@ -1985,7 +2010,7 @@ class OneNoteExporterGUI:
                 _keep_awake(True)
                 self.root.after(CONTINUE_SEC * 1000, self._continue_next)
             # 실패가 있으면 20분 뒤 실패한 것만 자동으로 다시 (최대 2번) — 밤새 돌릴 때 멈추지 않게
-            elif self.failed_jobs and not self.gen_stop.is_set() and self._auto_round < AUTO_RETRY_ROUNDS:
+            elif self.failed_jobs and not self.gen_stop.is_set() and not self.gen_soft.is_set() and self._auto_round < AUTO_RETRY_ROUNDS:
                 self._auto_round += 1
                 at = datetime.fromtimestamp(time.time() + AUTO_RETRY_SEC).strftime('%H:%M')
                 self._ai_log_msg(f'{at}에 실패한 {len(self.failed_jobs)}건을 자동으로 다시 시도합니다 '
