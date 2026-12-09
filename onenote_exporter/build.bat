@@ -5,6 +5,10 @@ echo [1/3] 필요한 패키지 설치 중...
 python -m pip install -r requirements.txt pyinstaller || goto :error
 
 echo [2/3] exe 만드는 중... (1~3분)
+rem 예전 빌드 찌꺼기를 지우고 새로 만듦 (헷갈리지 않게)
+if exist build rmdir /s /q build
+if exist dist\OneNoteExporter.exe del /q dist\OneNoteExporter.exe
+if exist OneNoteExporter.spec del /q OneNoteExporter.spec
 python -m PyInstaller --noconfirm --onefile --noconsole --name OneNoteExporter --icon icon.ico ^
   --add-data "icon.png;." --add-data "icon.ico;." ^
   --add-data "projects;projects" ^
