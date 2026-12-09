@@ -194,6 +194,7 @@ PAGES_PS = (
     "$sid=[System.IO.File]::ReadAllText(__SID__,[System.Text.Encoding]::UTF8).Trim()\n"
     "$known=@{}\n"
     "foreach($ln in [System.IO.File]::ReadAllLines(__CACHE__,[System.Text.Encoding]::UTF8)){ $p=$ln.Split([char]9); if($p.Length -eq 2){ $known[$p[0]]=$p[1] } }\n"
+    "$skip=@([System.IO.File]::ReadAllLines(__SKIP__,[System.Text.Encoding]::UTF8) | Where-Object { $_ -ne '' })\n"
     "$on=New-Object -ComObject OneNote.Application\n"
     "[string]$h=''\n"
     "$on.GetHierarchy($sid,4,[ref]$h)\n"
@@ -207,7 +208,10 @@ PAGES_PS = (
     "  $i++\n"
     "  if($i % 5 -eq 0 -or $i -eq $n){ [System.IO.File]::WriteAllText(__PROG__,\"$i/$n\") }\n"
     "  $id=$pg.GetAttribute('ID'); $lm=$pg.GetAttribute('lastModifiedTime')\n"
-    "  $row=[pscustomobject]@{id=$id;title=$pg.GetAttribute('name');time=$pg.GetAttribute('dateTime');lm=$lm;head='';cached=0}\n"
+    "  $row=[pscustomobject]@{id=$id;title=$pg.GetAttribute('name');time=$pg.GetAttribute('dateTime');lm=$lm;head='';cached=0;skipped=0}\n"
+    # 목록에서 숨길 페이지(이미 올린 '사용…' 글, ㅡㅡㅡ 구분선)는 본문을 안 읽음 → 첫 로딩이 훨씬 빠름
+    "  $t=$row.title.TrimStart()\n"
+    "  if($t -match '^[ㅡ\\-─ ]*$' -or @($skip | Where-Object { $t.StartsWith($_) }).Count -gt 0){ $row.skipped=1; $rows.Add($row); continue }\n"
     "  if($known.ContainsKey($id) -and $known[$id] -eq $lm){ $row.cached=1; $rows.Add($row); continue }\n"
     "  [string]$x=''\n"
     "  try{ $on.GetPageContent($id,[ref]$x,0) }catch{ continue }\n"
@@ -261,7 +265,7 @@ def parse_page_rows(data):
         rows.append({'id': r.get('id', ''), 'title': (r.get('title') or '').strip(),
                      'time': r.get('time') or '',
                      'case_no': cm.group(1).replace(' ', '') if cm else '',
-                     'link': link})
+                     'link': link, 'skipped': bool(r.get('skipped'))})
     return rows   # OneNote 페이지 목록과 같은 순서 (한 번에 붙여넣기가 위에서부터 맞게 들어가도록)
 
 
@@ -610,7 +614,7 @@ class OneNoteManager:
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
-    def list_pages(self, section_id, progress=None):
+    def list_pages(self, section_id, progress=None, skip_prefixes=()):
         """섹션의 페이지 목록 + 각 페이지의 사건번호·로톡 링크를 OneNote에서 직접 읽는다.
         매크로를 껐다 켜도, 예전에 만든 페이지여도 언제든 쓸 수 있게 하기 위함.
         안 바뀐 페이지는 page_cache.json에 남겨 둔 본문 앞부분을 씀. progress(i, n) 으로 진행 알림.
@@ -627,11 +631,13 @@ class OneNoteManager:
         tmp = tempfile.mkdtemp(prefix='on_pages_')
         try:
             sf = os.path.join(tmp, 'sid.txt'); of = os.path.join(tmp, 'out.json'); ps1 = os.path.join(tmp, 'l.ps1')
-            cf = os.path.join(tmp, 'cache.txt'); pf = os.path.join(tmp, 'prog.txt')
+            cf = os.path.join(tmp, 'cache.txt'); pf = os.path.join(tmp, 'prog.txt'); kf = os.path.join(tmp, 'skip.txt')
+            Path(kf).write_text('\n'.join(x.strip() for x in skip_prefixes if x.strip()), encoding='utf-8')
             Path(sf).write_text(section_id, encoding='utf-8')
             Path(cf).write_text('\n'.join(f"{k}\t{v.get('lm', '')}" for k, v in cache.items()), encoding='utf-8')
             Path(ps1).write_text(PAGES_PS.replace('__SID__', self._q(sf)).replace('__OUT__', self._q(of))
-                                 .replace('__CACHE__', self._q(cf)).replace('__PROG__', self._q(pf)),
+                                 .replace('__CACHE__', self._q(cf)).replace('__PROG__', self._q(pf))
+                                 .replace('__SKIP__', self._q(kf)),
                                  encoding='utf-8-sig')
             proc = subprocess.Popen(
                 ['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1],
@@ -666,6 +672,8 @@ class OneNoteManager:
             if isinstance(data, dict):
                 data = [data]
             for r in data:
+                if r.get('skipped'):
+                    continue
                 if r.get('cached') and r.get('id') in cache:
                     r['head'] = cache[r['id']].get('head', '')
                 else:

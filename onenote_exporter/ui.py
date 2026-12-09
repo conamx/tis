@@ -2015,7 +2015,7 @@ class OneNoteExporterGUI:
         hide_var = tk.StringVar(value=CONFIG.get('link_hide_prefix', '사용'))
         tk.Entry(cfgr, textvariable=hide_var, font=(F, 9), width=14, relief=tk.FLAT, bg=C['bg']
                  ).pack(side=tk.LEFT, padx=(6, 4), ipady=3)
-        hide_var.trace_add('write', lambda *a: show())
+        hide_var.trace_add('write', lambda *a: show_later())
         strip_var = tk.BooleanVar(value=bool(CONFIG.get('title_strip_result', False)))
         tk.Checkbutton(cfgr, text='끝의 결과 괄호 빼기', variable=strip_var, font=(F, 9), bg=C['white'],
                        activebackground=C['white'], selectcolor=C['white']).pack(side=tk.LEFT, padx=10)
@@ -2066,8 +2066,44 @@ class OneNoteExporterGUI:
         cv.bind('<Enter>', lambda e: cv.bind_all('<MouseWheel>', wheel))
         cv.bind('<Leave>', lambda e: cv.unbind_all('<MouseWheel>'))
         status = tk.Label(w, text='', font=(F, 9), bg=C['bg'], fg=C['subtext'])
-        st = {'pages': [], 'typed': {}}   # typed: 페이지ID → 입력한 링크 (필터 바뀌어도 유지)
+        st = {'pages': [], 'typed': {}}   # typed: 페이지ID → 입력한 링크 (필터 바뀌어도 유지, link_draft.json에 임시 저장)
         rows = []
+
+        draft_path = os.path.join(app_config.APP_DIR, 'link_draft.json')
+
+        def load_draft():
+            try:
+                import json
+                with open(draft_path, encoding='utf-8') as f:
+                    return {k: v for k, v in json.load(f).items() if v}
+            except Exception:
+                return {}
+
+        def write_draft():
+            import json
+            try:
+                with open(draft_path, 'w', encoding='utf-8') as f:
+                    json.dump({k: v for k, v in st['typed'].items() if v}, f, ensure_ascii=False)
+            except Exception:
+                pass
+
+        def keep_draft():
+            remember(); write_draft()
+            n = sum(1 for v in st['typed'].values() if v)
+            if n and status.winfo_exists():
+                status.config(text=f'임시 저장됨 · 아직 안 넣은 링크 {n}개 (창을 닫아도 남음, [저장]해야 OneNote·엑셀에 들어감)',
+                              fg=C['subtext'])
+
+        pending = {'job': None}
+
+        def show_later():
+            """찾기·숨길 제목은 글자 칠 때마다 다시 그리면 느림 → 입력이 0.4초 멈추면 한 번만 다시 그림"""
+            if pending['job']:
+                w.after_cancel(pending['job'])
+            pending['job'] = w.after(400, lambda: (pending.update(job=None), show()))
+
+        def hides():
+            return [x.strip() for x in hide_var.get().split(',') if x.strip()]
 
         def remember():
             for pg, e in rows:
@@ -2084,8 +2120,7 @@ class OneNoteExporterGUI:
             for pg in st['pages']:
                 if not pg['title'] or set(pg['title']) <= set('ㅡ-─ '):
                     continue   # 구분선 페이지
-                hides = [x.strip() for x in hide_var.get().split(',') if x.strip()]
-                if any(pg['title'].lstrip().startswith(h) for h in hides):
+                if pg.get('skipped') or any(pg['title'].lstrip().startswith(h) for h in hides()):
                     continue   # 예) '사용'으로 시작 = 이미 올린 글 (ㅡ 지워진 것)
                 if q and q not in pg['title'] and q not in pg['case_no']:
                     continue
@@ -2108,14 +2143,10 @@ class OneNoteExporterGUI:
                     e.config(state='disabled', disabledbackground=C['white'], disabledforeground=C['subtext'])
                 else:
                     e.insert(0, st['typed'].get(pg['id'], ''))
-                    def paste(e=e):
-                        try:
-                            e.delete(0, tk.END); e.insert(0, w.clipboard_get().strip())
-                        except Exception:
-                            pass
-                    tk.Button(r, text='붙여넣기', command=paste, font=(F, 8), bg=C['white'], fg=C['accent'],
-                              activebackground=C['bg'], activeforeground=C['accent'], bd=0,
-                              relief=tk.FLAT, padx=6, cursor='hand2').pack(side=tk.LEFT, padx=4)
+                    # 넣는 즉시 임시 저장 → 실수로 창을 닫거나 프로그램이 꺼져도 다시 열면 그대로
+                    e.bind('<KeyRelease>', lambda ev: w.after(50, keep_draft))
+                    e.bind('<<Paste>>', lambda ev: w.after(50, keep_draft))
+                    e.bind('<FocusOut>', lambda ev: keep_draft())
                 rows.append((pg, e))
                 n += 1
             cv.yview_moveto(0)
@@ -2123,7 +2154,7 @@ class OneNoteExporterGUI:
             status.config(text=f'보이는 글 {n}개 / 전체 {len(st["pages"])}개 (링크 들어간 글 {linked}개)',
                           fg=C['subtext'])
 
-        q_var.trace_add('write', lambda *a: show())
+        q_var.trace_add('write', lambda *a: show_later())
 
         def load():
             name = sec_var.get()
@@ -2132,24 +2163,32 @@ class OneNoteExporterGUI:
                 status.config(text='섹션을 고르세요.'); return
             remember()
             status.config(text='OneNote에서 페이지 목록 받는 중…', fg=C['orange'])
+            skip = hides()   # 숨길 제목('사용…')은 본문을 안 읽음 (화면 변수는 스레드 밖에서 읽기)
             t0 = time.time()
             def prog(i, n):
                 el = time.time() - t0
                 left = int(el / i * (n - i)) if i else 0
                 tail = f' · 남은 약 {left // 60}분 {left % 60:02d}초' if left >= 60 else (f' · 남은 약 {left}초' if left else '')
                 self._ui(lambda: status.winfo_exists() and status.config(
-                    text=f'OneNote에서 페이지 읽는 중 {i}/{n}{tail}  (한 번 읽은 페이지는 다음부터 바로 나옴)',
+                    text=f'OneNote에서 페이지 읽는 중 {i}/{n}{tail}',
                     fg=C['orange']))
             def work():
                 try:
-                    pages = self.onenote.list_pages(sec.id, progress=prog)
+                    pages = self.onenote.list_pages(sec.id, progress=prog, skip_prefixes=skip)
                 except Exception as ex:
                     msg = str(ex)
                     self._ui(lambda: status.winfo_exists() and status.config(text=f'불러오기 실패: {msg[:80]}', fg=C['red']))
                     return
                 def done():
                     if w.winfo_exists():
+                        remember()
+                        for k, v in load_draft().items():
+                            st['typed'].setdefault(k, v)   # 지난번에 넣다 만 링크 되살리기
                         st['pages'] = pages; show()
+                        ids = {p['id'] for p in pages if not p['link']}
+                        back = sum(1 for k, v in st['typed'].items() if v and k in ids)
+                        if back:
+                            status.config(text=status.cget('text') + f' · 지난번에 넣다 만 링크 {back}개 되살림', fg=C['accent'])
                 self._ui(done)
             threading.Thread(target=work, daemon=True).start()
 
@@ -2201,6 +2240,7 @@ class OneNoteExporterGUI:
                         if dash_var.get():
                             pg['title'] = new_t
                         st['typed'].pop(pg['id'], None)
+                write_draft()   # 넣은 것은 임시 저장에서 지움
                 msg = f'엑셀 {n}건 · OneNote {ok}건 기록 완료'
                 if ok < len(items):
                     msg += f' ({len(items) - ok}건은 OneNote에 못 넣음 — 페이지가 지워졌는지 확인)'

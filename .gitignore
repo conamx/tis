@@ -17,3 +17,4 @@ claude_account2/
 
 # 링크 기록 창 페이지 캐시 (사건번호 포함)
 page_cache.json
+link_draft.json
