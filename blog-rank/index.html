@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>내 블로그 순위</title>
+<style>
+:root{--bg:#F4F6F9;--card:#fff;--ink:#16191F;--sub:#5B6472;--mute:#8A93A0;--line:#ECEFF3;--pri:#2F6FED;--pri-d:#1E57C8;--pri-bg:#EEF3FE;--ok:#0E9F6E;--ok-bg:#E7F6EF;--warn:#C25E0A;--warn-bg:#FDF1E6;--r:18px}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Pretendard,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased;word-break:keep-all;letter-spacing:-.01em}
+.wrap{max-width:720px;margin:0 auto;padding:32px 18px 60px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:20px}
+.logo{width:42px;height:42px;border-radius:12px;background:linear-gradient(150deg,#5C93F5,var(--pri-d));display:grid;place-items:center;flex:none}
+h1{font-size:21px;font-weight:700;letter-spacing:-.03em}
+header p{font-size:13px;color:var(--sub);margin-top:3px}
+.card{background:var(--card);border-radius:var(--r);padding:20px;margin-bottom:14px;box-shadow:0 1px 2px rgba(16,24,40,.04),0 8px 24px -16px rgba(30,60,120,.25)}
+.lb{display:flex;align-items:center;justify-content:space-between;font-size:14px;font-weight:600;margin-bottom:10px}
+.lb small{font-size:12px;font-weight:500;color:var(--mute)}
+.ids{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.chip{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 6px 0 12px;border-radius:99px;background:var(--pri-bg);color:var(--pri-d);font-size:14px;font-weight:600}
+.chip button{width:24px;height:24px;border:0;border-radius:50%;background:transparent;color:var(--pri-d);cursor:pointer;font-size:15px;line-height:1}
+.chip button:hover{background:#DCE6FC}
+.empty{font-size:13px;color:var(--mute);padding:6px 0}
+.row{display:flex;gap:8px}
+input,textarea{width:100%;font:inherit;font-size:15px;color:var(--ink);background:#F8FAFC;border:1.5px solid var(--line);border-radius:12px;padding:11px 13px;outline:none;transition:border-color .15s,background .15s}
+input:focus,textarea:focus{border-color:var(--pri);background:#fff}
+textarea{min-height:110px;resize:vertical;line-height:1.6}
+.btn{flex:none;height:44px;padding:0 16px;border:0;border-radius:12px;font:inherit;font-size:15px;font-weight:600;cursor:pointer;transition:background .15s,transform .1s}
+.btn:active{transform:scale(.98)}
+.btn.sec{background:var(--pri-bg);color:var(--pri-d)}
+.btn.sec:hover{background:#DFE8FD}
+.btn.go{width:100%;height:50px;margin-top:14px;background:var(--pri);color:#fff;font-size:16px}
+.btn.go:hover{background:var(--pri-d)}
+.btn:disabled{opacity:.55;cursor:default}
+.hint{font-size:12px;color:var(--mute);margin-top:8px;line-height:1.5}
+.bar{height:6px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:14px;display:none}
+.bar i{display:block;height:100%;width:0;background:var(--pri);border-radius:99px;transition:width .4s}
+.status{font-size:13px;color:var(--sub);margin-top:8px;min-height:18px}
+.rhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.rhead h2{font-size:16px;font-weight:700}
+.kw{padding:14px 0}
+.kw+.kw{border-top:1px solid var(--line)}
+.kw-t{font-size:15px;font-weight:700;margin-bottom:8px}
+.kw-t small{font-weight:500;color:var(--mute);font-size:12px;margin-left:6px}
+.res{display:flex;align-items:center;gap:10px;padding:7px 0;font-size:14px}
+.res .who{flex:1;min-width:0;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.res .who a{color:inherit}
+.tag{flex:none;display:inline-flex;align-items:center;height:26px;padding:0 10px;border-radius:99px;font-size:13px;font-weight:600}
+.tag.rk{background:var(--pri-bg);color:var(--pri-d)}
+.tag.top{background:var(--ok-bg);color:var(--ok)}
+.tag.no{background:#F1F3F6;color:var(--mute)}
+.tag.main{background:var(--warn-bg);color:var(--warn)}
+.err{color:#C4242F;font-size:13px}
+.tags{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.tag.img{background:#F3EEFD;color:#6B3FD1}
+details{margin-top:12px}
+summary{font-size:13px;font-weight:600;color:var(--pri-d);cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::before{content:'+ '}
+details[open] summary::before{content:'− '}
+details textarea{min-height:70px;margin-top:8px;font-size:13px}
+.sub{font-size:12px;color:var(--mute);margin:-2px 0 4px}
+#out:empty{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></div>
+    <div><h1>내 블로그 순위</h1><p>검색어만 넣으면 내 블로그들이 네이버 첫 페이지 몇 위인지 바로 보여 드려요</p></div>
+  </header>
+
+  <section class="card">
+    <div class="lb">내 블로그 아이디 <small>이 PC에 저장돼요</small></div>
+    <div class="ids" id="ids"></div>
+    <div class="row">
+      <input id="idIn" placeholder="블로그 아이디 또는 주소 (예: myblog)" autocomplete="off">
+      <button class="btn sec" id="idAdd">추가</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="lb">검색어 <small>한 줄에 하나씩</small></div>
+    <textarea id="kws" placeholder="부산 해운대 카페&#10;부산 2박3일 코스"></textarea>
+    <details id="photoBox">
+      <summary>특정 사진으로 찾기 (선택)</summary>
+      <textarea id="photos" placeholder="내 블로그 사진 주소를 한 줄에 하나씩&#10;(글에서 사진 우클릭 → 이미지 주소 복사)"></textarea>
+    </details>
+    <div class="hint">블로그탭 첫 페이지(1~30위), 통합검색 글 순서, 이미지 칸 순서를 확인해요. 검색어 하나에 3~4초쯤 걸려요.</div>
+    <button class="btn go" id="go">순위 확인</button>
+    <div class="bar" id="bar"><i></i></div>
+    <div class="status" id="status"></div>
+  </section>
+
+  <section class="card" id="resCard" style="display:none">
+    <div class="rhead"><h2>결과</h2><button class="btn sec" id="csv" style="height:36px;font-size:14px">엑셀로 저장</button></div>
+    <div id="out"></div>
+  </section>
+</div>
+
+<script>
+(function(){
+var KEY_IDS='myrank.ids', KEY_KWS='myrank.kws', KEY_PH='myrank.photos';
+var $=function(id){return document.getElementById(id)};
+var ids=JSON.parse(localStorage.getItem(KEY_IDS)||'[]');
+var rows=[]; // 엑셀용
+$('kws').value=localStorage.getItem(KEY_KWS)||'';
+$('photos').value=localStorage.getItem(KEY_PH)||'';
+if($('photos').value.trim()) $('photoBox').open=true;
+
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function normId(v){
+  v=v.trim(); var m=v.match(/blog\.naver\.com\/([A-Za-z0-9_.-]+)/)||v.match(/blogId=([A-Za-z0-9_.-]+)/);
+  if(m) v=m[1]; return /^[A-Za-z0-9_.-]{2,40}$/.test(v)?v.toLowerCase():'';
+}
+function drawIds(){
+  $('ids').innerHTML = ids.length ? ids.map(function(id,i){
+    return '<span class="chip">'+esc(id)+'<button title="삭제" data-i="'+i+'">×</button></span>';
+  }).join('') : '<div class="empty">아직 등록한 아이디가 없어요</div>';
+  localStorage.setItem(KEY_IDS, JSON.stringify(ids));
+}
+function addId(){
+  var v=normId($('idIn').value);
+  if(!v){ $('idIn').focus(); return; }
+  if(ids.indexOf(v)<0) ids.push(v);
+  $('idIn').value=''; drawIds();
+}
+$('idAdd').onclick=addId;
+$('idIn').onkeydown=function(e){ if(e.key==='Enter') addId(); };
+$('ids').onclick=function(e){ var b=e.target.closest('button'); if(!b) return; ids.splice(+b.dataset.i,1); drawIds(); };
+drawIds();
+
+function resHtml(d){
+  if(!d.ok) return '<div class="kw"><div class="kw-t">'+esc(d.keyword)+'</div><div class="err">확인하지 못했어요 ('+esc(d.error)+')</div></div>';
+  var h='<div class="kw"><div class="kw-t">'+esc(d.keyword)+'<small>블로그탭 '+d.total+'개 · 통합검색 글 '+d.main_total+'개 · 이미지 '+d.image_total+'장 확인</small></div>';
+  d.results.forEach(function(r){
+    var t='';
+    if(r.main.length) t+=r.main.map(function(m){return '<span class="tag main" title="블로그만 세면 '+m.blog_pos+'번째">통합검색 '+m.pos+'번째 글</span>'}).join('');
+    if(r.images.length) t+='<span class="tag img">이미지 '+r.images.map(function(m){return m.pos}).join(', ')+'번째</span>';
+    t+= r.rank ? '<span class="tag '+(r.rank<=10?'top':'rk')+'">블로그탭 '+r.rank+'위'+(r.more.length?' 외 '+r.more.length+'개':'')+'</span>'
+               : '<span class="tag no">블로그탭 30위 밖</span>';
+    var who = r.url ? '<a href="'+esc(r.url)+'" target="_blank" rel="noopener">'+esc(r.id)+'</a>' : esc(r.id);
+    h+='<div class="res"><span class="who">'+who+'</span><span class="tags">'+t+'</span></div>';
+  });
+  (d.photos||[]).forEach(function(p,i){
+    var t = !p.valid ? '<span class="tag no">사진 주소가 아니에요</span>'
+          : p.pos ? '<span class="tag img">이미지 칸 '+p.pos+'번째</span>' : '<span class="tag no">이미지 칸에 없음</span>';
+    h+='<div class="res"><span class="who" title="'+esc(p.photo)+'">사진 '+(i+1)+'</span><span class="tags">'+t+'</span></div>';
+  });
+  return h+'</div>';
+}
+
+$('go').onclick=async function(){
+  var photos=$('photos').value.split('\n').map(function(s){return s.trim()}).filter(Boolean).slice(0,10);
+  var kws=$('kws').value.split('\n').map(function(s){return s.trim()}).filter(Boolean);
+  kws=kws.filter(function(k,i){return kws.indexOf(k)===i}).slice(0,30);
+  if(!ids.length && !photos.length){ $('status').textContent='블로그 아이디를 먼저 추가해 주세요'; $('idIn').focus(); return; }
+  if(!kws.length){ $('status').textContent='검색어를 넣어 주세요'; $('kws').focus(); return; }
+  localStorage.setItem(KEY_KWS, $('kws').value); localStorage.setItem(KEY_PH, $('photos').value);
+  var go=$('go'), bar=$('bar'), out=$('out'); go.disabled=true; bar.style.display='block'; bar.firstChild.style.width='0';
+  out.innerHTML=''; rows=[]; $('resCard').style.display='';
+  var now=new Date(), stamp=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0')+'-'+String(now.getDate()).padStart(2,'0')+' '+String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
+  for(var i=0;i<kws.length;i++){
+    $('status').textContent='"'+kws[i]+'" 확인 중… ('+(i+1)+'/'+kws.length+')';
+    var d;
+    try{
+      var r=await fetch('/api/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:ids,keyword:kws[i],photos:photos})});
+      d=await r.json();
+    }catch(e){ d={ok:false,error:'프로그램 창이 꺼져 있는지 확인해 주세요'}; }
+    d.keyword=d.keyword||kws[i];
+    out.insertAdjacentHTML('beforeend', resHtml(d));
+    if(d.ok){
+      d.results.forEach(function(r){ rows.push([stamp,d.keyword,r.id,r.rank||'30위 밖',r.main.map(function(m){return m.pos}).join(' / ')||'-',r.images.map(function(m){return m.pos}).join(' / ')||'-',r.url||'']); });
+      (d.photos||[]).forEach(function(p,i){ rows.push([stamp,d.keyword,'사진 '+(i+1),'-','-',p.pos||'없음',p.photo]); });
+    } else rows.push([stamp,d.keyword,'','확인 실패','','','']);
+    bar.firstChild.style.width=Math.round((i+1)/kws.length*100)+'%';
+  }
+  $('status').textContent='다 확인했어요 · '+stamp;
+  setTimeout(function(){ bar.style.display='none'; }, 700);
+  go.disabled=false;
+};
+
+$('csv').onclick=function(){
+  if(!rows.length) return;
+  var head=['확인 시각','검색어','블로그','블로그탭 순위','통합검색 글 순서','이미지 칸 순서','주소'];
+  var txt=[head].concat(rows).map(function(r){return r.map(function(c){c=String(c);return /[",\n]/.test(c)?'"'+c.replace(/"/g,'""')+'"':c}).join(',')}).join('\r\n');
+  var a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob(['﻿'+txt],{type:'text/csv;charset=utf-8'}));
+  a.download='블로그순위_'+rows[0][0].slice(0,10)+'.csv'; a.click();
+};
+})();
+</script>
+</body>
+</html>
