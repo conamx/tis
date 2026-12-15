@@ -19,6 +19,7 @@ import random
 import re
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -151,6 +152,29 @@ def summarize(blog_id, items, main):
     }
 
 
+def friendly(e) -> str:
+    if isinstance(e, urllib.error.HTTPError):
+        if e.code in (403, 429):
+            return "네이버가 잠시 막았어요. 10~30분 뒤에 다시 해 보세요"
+        return f"네이버 응답 오류 ({e.code})"
+    if isinstance(e, (TimeoutError, OSError)) and "timed out" in str(e):
+        return "응답이 너무 늦어요. 잠시 뒤 다시 해 보세요"
+    if isinstance(e, urllib.error.URLError):
+        return "인터넷 연결을 확인해 주세요"
+    return str(e)[:80]
+
+
+def rank_change(prev, now) -> str:
+    """지난번 블로그탭 순위와 비교 (0 = 30위 밖, None = 처음 확인)"""
+    if prev is None or prev == now:
+        return ""
+    if not prev:
+        return " (새로 진입)"
+    if not now:
+        return " (▼ 밖으로)"
+    return f" (▲{prev - now})" if now < prev else f" (▼{now - prev})"
+
+
 # ───────────────────────── 사진 비교 ─────────────────────────
 
 def dhash(img, size=8) -> int:
@@ -271,6 +295,7 @@ class App:
         self.rows = []
         self.running = False
         self.photos = []  # [PhotoPrint]
+        self.last = {}  # "검색어\t아이디" -> 지난번 블로그탭 순위 (0 = 30위 밖)
         self.thumbs = ThumbCache() if Image else None
         self.font = pick_font()
         self._style()
@@ -431,9 +456,11 @@ class App:
         for i in d.get("ids", []):
             self.id_list.insert("end", i)
         self.kw.insert("1.0", d.get("keywords", ""))
+        self.last = d.get("last", {})
 
     def _save(self):
-        d = {"ids": list(self.id_list.get(0, "end")), "keywords": self.kw.get("1.0", "end").strip()}
+        d = {"ids": list(self.id_list.get(0, "end")), "keywords": self.kw.get("1.0", "end").strip(),
+             "last": self.last}
         try:
             SETTINGS.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
         except Exception:
@@ -464,7 +491,7 @@ class App:
             return
         paths = filedialog.askopenfilenames(
             title="찾을 사진 고르기",
-            filetypes=[("사진", "*.jpg *.jpeg *.png *.webp *.gif *.bmp *.heic"), ("모든 파일", "*.*")])
+            filetypes=[("사진", "*.jpg *.jpeg *.png *.webp *.gif *.bmp"), ("모든 파일", "*.*")])
         for p in paths:
             if any(p == x.path for x in self.photos):
                 continue
@@ -487,7 +514,10 @@ class App:
             return
         ids = list(self.id_list.get(0, "end"))
         kws = [k.strip() for k in self.kw.get("1.0", "end").splitlines() if k.strip()]
-        kws = list(dict.fromkeys(kws))[:30]
+        kws = list(dict.fromkeys(kws))
+        if len(kws) > 30:
+            messagebox.showinfo(APP_NAME, f"검색어가 {len(kws)}개예요. 네이버가 막지 않도록 앞의 30개만 확인할게요")
+            kws = kws[:30]
         if not ids and not self.photos:
             messagebox.showinfo(APP_NAME, "블로그 아이디를 추가하거나 사진을 넣어 주세요")
             return
@@ -500,10 +530,11 @@ class App:
         self.bar.configure(maximum=len(kws), value=0)
         stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
         photos = list(self.photos)
-        threading.Thread(target=self._work, args=(ids, kws, photos, stamp), daemon=True).start()
+        threading.Thread(target=self._work, args=(ids, kws, photos, stamp, dict(self.last)), daemon=True).start()
 
-    def _work(self, ids, kws, photos, stamp):
+    def _work(self, ids, kws, photos, stamp, prev):
         last = 0.0
+        cur = {}
 
         def wait():
             nonlocal last
@@ -523,14 +554,19 @@ class App:
                 rows = []
                 for bid in ids:
                     s = summarize(bid, items, main)
-                    tab = f"{s['tab'][0]}위" + (f" 외 {len(s['tab']) - 1}" if len(s["tab"]) > 1 else "") \
-                        if s["tab"] else "30위 밖"
+                    now = s["tab"][0] if s["tab"] else 0
+                    cur[f"{kw}\t{bid}"] = now
+                    tab = f"{now}위" + (f" 외 {len(s['tab']) - 1}" if len(s["tab"]) > 1 else "") \
+                        if now else "30위 밖"
+                    tab += rank_change(prev.get(f"{kw}\t{bid}"), now)
                     mp = (", ".join(str(a) for a, _, _ in s["main"]) + "번째") if s["main"] else "-"
                     ip = (", ".join(str(a) for a, _ in s["images"]) + "번째") if s["images"] else "-"
                     tag = "top" if s["tab"] and s["tab"][0] <= 10 else (
                         "none" if not (s["tab"] or s["main"] or s["images"]) else
                         ("img" if s["images"] and not s["tab"] else ""))
                     rows.append((stamp, kw, bid, tab, mp, ip, s["url"], tag))
+                self.q.put(("rows", rows))
+                rows = []
                 if photos and self.thumbs:
                     self.q.put(("status", f'"{kw}" 사진 비교 중… ({n}/{len(kws)})'))
                     urls = [u for it in items for u in it["thumbs"]] + \
@@ -549,9 +585,13 @@ class App:
                         rows.append((stamp, kw, "📷 " + ph.name, tab, mp, ip, f["url"], tag))
                 self.q.put(("rows", rows))
             except Exception as e:
-                self.q.put(("rows", [(stamp, kw, "", "확인 실패", "-", "-", str(e)[:80], "err")]))
+                self.q.put(("rows", [(stamp, kw, "", "확인 실패", "-", "-", friendly(e), "err")]))
+                if isinstance(e, urllib.error.HTTPError) and e.code in (403, 429):
+                    self.q.put(("bar", n))
+                    self.q.put(("done", (stamp, cur, "네이버가 잠시 막아서 멈췄어요")))
+                    return
             self.q.put(("bar", n))
-        self.q.put(("done", stamp))
+        self.q.put(("done", (stamp, cur, "")))
 
     def _poll(self):
         try:
@@ -569,9 +609,12 @@ class App:
                     if kids:
                         self.tree.see(kids[-1])
                 elif kind == "done":
+                    stamp, cur, why = v
                     self.running = False
                     self.go.state(["!disabled"])
-                    self.status.configure(text=f"다 확인했어요 · {v}")
+                    self.last.update(cur)
+                    self._save()
+                    self.status.configure(text=f"{why or '다 확인했어요'} · {stamp}")
         except queue.Empty:
             pass
         self.root.after(100, self._poll)
@@ -614,6 +657,12 @@ class App:
 
 
 def main():
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
     root = tk.Tk()
     try:
         root.tk.call("tk", "scaling", root.winfo_fpixels("1i") / 72.0)
