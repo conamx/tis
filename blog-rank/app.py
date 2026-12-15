@@ -5,6 +5,7 @@
   · 블로그탭 첫 페이지(1~30위) 몇 위인지
   · 통합검색 첫 화면에서 블로그·카페 글 중 몇 번째인지
   · 통합검색 이미지 칸에서 몇 번째 사진인지
+  · AI 브리핑·관련질문·메이트 추천 같은 다른 칸에 나왔는지
 - 내 컴퓨터의 사진 파일을 넣으면, 그 사진이 이미지 칸 몇 번째에 있는지도 찾아 줘요.
 
 필요한 것: 파이썬 3.9 이상, Pillow (실행.bat가 처음 한 번 자동으로 설치해요)
@@ -102,10 +103,10 @@ def blog_tab(query: str):
 
 
 def main_page(query: str):
-    """통합검색 첫 화면: 글 카드 순서(사진 포함)와 이미지 칸 사진 순서"""
+    """통합검색 첫 화면: 글 카드 순서(사진 포함), 이미지 칸 사진 순서, 그 밖의 칸(AI 브리핑 등)의 블로그 글"""
     html = _search({"where": "nexearch", "query": query})
     starts = [(m.start(), m.group(1)) for m in BLOCK_RE.finditer(html)] + [(len(html), "")]
-    posts, images = [], []
+    posts, images, others = [], [], []
     for (p, block), (q, _) in zip(starts, starts[1:]):
         seg = html[p:q]
         kind = block.split("/")[0]
@@ -133,7 +134,13 @@ def main_page(query: str):
                     "url": f"https://{kind2}.naver.com/{first.group(1)}/{first.group(2)}",
                     "thumbs": _thumbs(seg),
                 })
-    return {"posts": posts, "images": images}
+        else:
+            found = list(dict.fromkeys((b.lower(), n) for b, n in BLOG_RE.findall(seg)))
+            if found:
+                h2 = re.search(r"<h2[^>]*>(.*?)</h2>", seg, re.S)
+                name = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", h2.group(1))).strip() if h2 else kind
+                others.append({"name": name or kind, "posts": found})
+    return {"posts": posts, "images": images, "others": others}
 
 
 def summarize(blog_id, items, main):
@@ -144,11 +151,14 @@ def summarize(blog_id, items, main):
                 for i, p in enumerate(main["posts"], 1) if p["kind"] == "blog" and p["id"] == blog_id]
     img_pos = [(i, f"https://blog.naver.com/{im['id']}/{im['no']}")
                for i, im in enumerate(main["images"], 1) if im["id"] == blog_id]
+    etc = [(o["name"], i, f"https://blog.naver.com/{b}/{n}")
+           for o in main.get("others", []) for i, (b, n) in enumerate(o["posts"], 1) if b == blog_id]
     return {
         "tab": tab,
         "main": main_pos,
         "images": img_pos,
-        "url": tab_url or (main_pos[0][2] if main_pos else (img_pos[0][1] if img_pos else "")),
+        "etc": etc,
+        "url": tab_url or (main_pos[0][2] if main_pos else (img_pos[0][1] if img_pos else (etc[0][2] if etc else ""))),
     }
 
 
@@ -407,9 +417,9 @@ class App:
         # 결과
         c4 = self._card(right, "결과", "줄을 두 번 누르면 글이 열려요")
         c4.pack(fill="both", expand=True)
-        cols = ("kw", "who", "tab", "main", "img", "url")
-        heads = ("검색어", "대상", "블로그탭", "통합검색 글", "이미지 칸", "주소")
-        widths = (120, 130, 130, 140, 90, 200)
+        cols = ("kw", "who", "tab", "main", "img", "etc", "url")
+        heads = ("검색어", "대상", "블로그탭", "통합검색 글", "이미지 칸", "다른 칸", "주소")
+        widths = (110, 120, 110, 100, 80, 150, 160)
         wrap = ttk.Frame(c4, style="Card.TFrame")
         wrap.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(wrap, columns=cols, show="headings", selectmode="browse")
@@ -561,10 +571,11 @@ class App:
                     tab += rank_change(prev.get(f"{kw}\t{bid}"), now)
                     mp = (", ".join(str(a) for a, _, _ in s["main"]) + "번째") if s["main"] else "-"
                     ip = (", ".join(str(a) for a, _ in s["images"]) + "번째") if s["images"] else "-"
+                    etc = ", ".join(f"{name} {i}번째" for name, i, _ in s["etc"]) or "-"
                     tag = "top" if s["tab"] and s["tab"][0] <= 10 else (
-                        "none" if not (s["tab"] or s["main"] or s["images"]) else
+                        "none" if not (s["tab"] or s["main"] or s["images"] or s["etc"]) else
                         ("img" if s["images"] and not s["tab"] else ""))
-                    rows.append((stamp, kw, bid, tab, mp, ip, s["url"], tag))
+                    rows.append((stamp, kw, bid, tab, mp, ip, etc, s["url"], tag))
                 self.q.put(("rows", rows))
                 rows = []
                 if photos and self.thumbs:
@@ -582,10 +593,10 @@ class App:
                         tag = "top" if (f["tab"] and f["tab"][0][0] <= 10) or f["main"] else ("img" if found else "none")
                         if not found:
                             tab = "없음"
-                        rows.append((stamp, kw, "📷 " + ph.name, tab, mp, ip, f["url"], tag))
+                        rows.append((stamp, kw, "📷 " + ph.name, tab, mp, ip, "-", f["url"], tag))
                 self.q.put(("rows", rows))
             except Exception as e:
-                self.q.put(("rows", [(stamp, kw, "", "확인 실패", "-", "-", friendly(e), "err")]))
+                self.q.put(("rows", [(stamp, kw, "", "확인 실패", "-", "-", "-", friendly(e), "err")]))
                 if isinstance(e, urllib.error.HTTPError) and e.code in (403, 429):
                     self.q.put(("bar", n))
                     self.q.put(("done", (stamp, cur, "네이버가 잠시 막아서 멈췄어요")))
@@ -603,8 +614,8 @@ class App:
                     self.bar.configure(value=v)
                 elif kind == "rows":
                     for r in v:
-                        self.rows.append(r[:7])
-                        self.tree.insert("", "end", values=r[1:7], tags=(r[7],) if r[7] else ())
+                        self.rows.append(r[:8])
+                        self.tree.insert("", "end", values=r[1:8], tags=(r[8],) if r[8] else ())
                     kids = self.tree.get_children()
                     if kids:
                         self.tree.see(kids[-1])
@@ -623,7 +634,7 @@ class App:
     def open_row(self, _e=None):
         sel = self.tree.selection()
         if sel:
-            url = self.tree.item(sel[0], "values")[5]
+            url = self.tree.item(sel[0], "values")[6]
             if url.startswith("http"):
                 webbrowser.open(url)
 
@@ -631,9 +642,9 @@ class App:
         sel = self.tree.selection()
         if not sel:
             return
-        kw, who, tab, mp, ip, url = self.tree.item(sel[0], "values")
+        kw, who, tab, mp, ip, etc, url = self.tree.item(sel[0], "values")
         self.detail.configure(
-            text=f"[{kw}] {who}\n블로그탭: {tab}   ·   통합검색 글: {mp}   ·   이미지 칸: {ip}" +
+            text=f"[{kw}] {who}\n블로그탭: {tab}   ·   통합검색 글: {mp}   ·   이미지 칸: {ip}   ·   다른 칸: {etc}" +
                  (f"\n{url}" if url else ""), fg=C["ink"])
 
     def clear(self):
@@ -651,7 +662,7 @@ class App:
             return
         with open(path, "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f)
-            w.writerow(["확인 시각", "검색어", "대상", "블로그탭", "통합검색 글", "이미지 칸", "주소"])
+            w.writerow(["확인 시각", "검색어", "대상", "블로그탭", "통합검색 글", "이미지 칸", "다른 칸", "주소"])
             w.writerows(self.rows)
         self.status.configure(text=f"저장했어요 · {os.path.basename(path)}")
 
