@@ -104,13 +104,18 @@ F = '맑은 고딕'
 _CASE_NO_RE = re.compile(r'\d{2,4}\s*[가-힣]{1,4}\s*\d{1,7}(?:호)?')
 
 
-PREFIX_MAX, KEYWORD_MAX = 60, 1000   # 키워드는 길어도 됨 (여러 줄 = 원고 잘못 붙여넣기만 막음)
+PREFIX_MAX = 60
 
 
 def clean_field(v, limit):
     """접두어·키워드: 여러 줄이거나 너무 길면 잘못 들어간 값(원고 붙여넣기 등)으로 보고 비움"""
     v = (v or '').strip()
     return '' if ('\n' in v or '\r' in v or len(v) > limit) else v
+
+
+def clean_keyword(v):
+    """키워드: 여러 줄 그대로 (빈 줄만 뺌) — 페이지 맨 위에 한 줄씩 들어감"""
+    return '\n'.join(l.strip() for l in (v or '').splitlines() if l.strip())
 
 
 def case_meta(case=None, text=''):
@@ -228,7 +233,8 @@ class OneNoteExporterGUI:
 
         self._build()
         self._guard_field(self.prefix_var, '접두어', PREFIX_MAX)
-        self._guard_field(self.keyword_var, '키워드', KEYWORD_MAX)
+        self.keyword_var.trace_add('write', lambda *_: '\n' in self.keyword_var.get() and self._set_status(
+            f'키워드 {len(clean_keyword(self.keyword_var.get()).splitlines())}줄 — 페이지 맨 위에 한 줄씩 들어갑니다', C['green']))
         self._shortcuts()
         self.root.after(600, self._auto_connect)
 
@@ -633,7 +639,7 @@ class OneNoteExporterGUI:
         if prefix:
             msg += f"\n접두어: {short(prefix)}"
         if keyword:
-            msg += f"\n키워드(상단삽입): {short(keyword)}"
+            msg += f"\n키워드(상단삽입): {short(keyword.replace(chr(10), ' / '))}"
         if not messagebox.askyesno('확인', msg):
             return
         self._log(f"내보내기 시작: {len(selected)}개", 'inf')
@@ -1215,7 +1221,7 @@ class OneNoteExporterGUI:
         return {
             '편수': n,
             '접두어': clean_field(self.prefix_var.get(), PREFIX_MAX),
-            '상단키워드': clean_field(self.keyword_var.get(), KEYWORD_MAX),
+            '상단키워드': clean_keyword(self.keyword_var.get()),
             '하단프리셋': [name for var, (name, _) in zip(self.footer_preset_vars, FOOTER_PRESETS)
                        if var.get()],
             '하단구분선': bool(self.footer_var.get()),
@@ -1262,7 +1268,7 @@ class OneNoteExporterGUI:
         self.project_info.config(text=f"{s.get('편수')}편 · 지침 파일 {len(p.guide_files())}개")
         # 프로젝트 기본값을 메인 화면 접두어/키워드/하단 프리셋에 반영
         self.prefix_var.set(clean_field(s.get('접두어', '') or '', PREFIX_MAX))
-        self.keyword_var.set(clean_field(s.get('상단키워드', '') or '', KEYWORD_MAX))
+        self.keyword_var.set(clean_keyword(s.get('상단키워드', '')))
         wanted = {('진잠' if n == '진잠골프' else n) for n in (s.get('하단프리셋') or [])}   # 예전 이름 호환
         for var, (name, _) in zip(self.footer_preset_vars, FOOTER_PRESETS):
             var.set(name in wanted)

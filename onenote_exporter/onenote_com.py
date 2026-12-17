@@ -116,7 +116,9 @@ def build_md_body_xml(article, top_keyword='', footer_presets=None):
     표가 없는 글이면 표 부분이 그냥 생략된다."""
     parts = []
     if top_keyword and top_keyword.strip():
-        parts.append(_oe_para(top_keyword.strip(), SIZE_KEYWORD, bold=True))
+        for kw in top_keyword.strip().splitlines():   # 여러 줄 키워드는 한 줄씩
+            if kw.strip():
+                parts.append(_oe_para(kw.strip(), SIZE_KEYWORD, bold=True))
         parts.append(_oe_blank())
     for b in article.get('blocks') or []:
         t = b.get('type')
@@ -431,7 +433,9 @@ class OneNoteManager:
             def add(text, h=False, size=None): lines.append((text, h, size))
             # 상단 키워드 삽입 (본문 맨 위, 굵게)
             if top_keyword and top_keyword.strip():
-                add(to_onenote_richtext(top_keyword.strip()), h=True, size=12)
+                for kw in top_keyword.strip().splitlines():   # 여러 줄 키워드는 한 줄씩
+                    if kw.strip():
+                        add(to_onenote_richtext(kw.strip()), h=True, size=12)
                 add('')
             if article.get('focus_keyword'):
                 add(to_onenote_richtext("Focus Keyword: " + article['focus_keyword']))
