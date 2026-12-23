@@ -271,6 +271,7 @@ class OneNoteExporterGUI:
                                          state='readonly', width=22, font=(F, 9))
         self.section_cb.grid(row=0, column=1, padx=(0,3), pady=6)
         self.section_cb.bind('<<ComboboxSelected>>', self._on_section)
+        self.section_cb.bind('<Button-1>', lambda e: self._pick_section(self.section_cb))
 
         tk.Frame(cfg, bg=C['light'], width=1).grid(row=0, column=2, sticky='ns', pady=4)
 
@@ -551,6 +552,67 @@ class OneNoteExporterGUI:
             self._log(f"섹션 {len(secs)}개 로드", 'ok')
         except Exception as e:
             self._log(f"섹션 오류: {e}", 'err')
+
+    def _pick_section(self, anchor):
+        """섹션 고르기 창: 검색칸에 치면 바로 걸러짐 (띄어 쓴 낱말 모두 포함), 최근 고른 섹션이 맨 위"""
+        names = list(getattr(self, '_section_map', {}) or {})
+        if not names:
+            self._set_status('섹션을 아직 못 불러왔습니다 — OneNote 연결 후 다시 눌러 주세요', C['orange'])
+            return 'break'
+        recent = [n for n in CONFIG.get('recent_sections', []) if n in names]
+        top = tk.Toplevel(self.root)
+        top.title('섹션 고르기'); top.configure(bg=C['white']); top.transient(anchor.winfo_toplevel())
+        top.geometry(f'+{anchor.winfo_rootx()}+{anchor.winfo_rooty() + anchor.winfo_height()}')
+        q = tk.StringVar()
+        ent = tk.Entry(top, textvariable=q, font=(F, 10), relief=tk.FLAT, bg=C['bg'], width=42)
+        ent.pack(fill=tk.X, padx=8, pady=(8, 2), ipady=5)
+        tk.Label(top, text='검색: 노트북·섹션 이름 일부 (예: 이현권 로앤)  ·  Enter 선택  ·  Esc 닫기',
+                 font=(F, 8), bg=C['white'], fg=C['subtext']).pack(anchor='w', padx=8)
+        fr = tk.Frame(top, bg=C['white']); fr.pack(fill=tk.BOTH, expand=True, padx=8, pady=(4, 8))
+        lb = tk.Listbox(fr, font=(F, 10), height=18, width=44, relief=tk.FLAT, bg=C['white'],
+                        selectbackground=C['accent'], selectforeground='white', activestyle='none',
+                        highlightthickness=1, highlightbackground=C['light'])
+        sb = tk.Scrollbar(fr, command=lb.yview); lb.config(yscrollcommand=sb.set)
+        lb.pack(side=tk.LEFT, fill=tk.BOTH, expand=True); sb.pack(side=tk.RIGHT, fill=tk.Y)
+        rows = []
+
+        def fill(*_):
+            words = q.get().lower().split()
+            if words:
+                rows[:] = [n for n in names if all(w in n.lower() for w in words)]
+            else:
+                rows[:] = recent + ['(자동)'] + [n for n in names if n not in recent]
+            lb.delete(0, tk.END)
+            for i, n in enumerate(rows):
+                lb.insert(tk.END, ('★ ' if not words and i < len(recent) else '   ') + n)
+                if n == self.section_var.get():
+                    lb.itemconfig(i, fg=C['accent'])
+            if rows:
+                lb.selection_set(0); lb.see(0)
+
+        def choose(*_):
+            sel = lb.curselection()
+            if not sel:
+                return
+            n = rows[sel[0]]
+            top.destroy()
+            self.section_var.set(n)
+            self._on_section(None)
+            if n != '(자동)':
+                CONFIG['recent_sections'] = [n] + [x for x in recent if x != n][:4]
+                app_config.save_config()
+
+        def move(d):
+            sel = lb.curselection()
+            i = max(0, min(len(rows) - 1, (sel[0] if sel else -1) + d))
+            lb.selection_clear(0, tk.END); lb.selection_set(i); lb.see(i)
+            return 'break'
+        q.trace_add('write', fill)
+        ent.bind('<Down>', lambda e: move(1)); ent.bind('<Up>', lambda e: move(-1))
+        ent.bind('<Return>', choose); lb.bind('<Return>', choose); lb.bind('<ButtonRelease-1>', choose)
+        top.bind('<Escape>', lambda e: top.destroy())
+        fill(); ent.focus_set()
+        return 'break'
 
     def _on_section(self, _):
         val = self.section_var.get()
@@ -848,6 +910,7 @@ class OneNoteExporterGUI:
         self.section_dd = self._dropdown(ob, width=30, var=self.section_var,
                                          command=lambda: self._on_section(None))
         self.section_dd.grid(row=0, column=1, columnspan=3, sticky='w', pady=3)
+        self.section_dd.bind('<Button-1>', lambda e: self._pick_section(self.section_dd))
         self._sync_ai_sections()
         tk.Checkbutton(ob, text='하단 구분선', variable=self.footer_var, font=(F, 9),
                        bg=C['white'], fg=C['subtext'], activebackground=C['white'],
