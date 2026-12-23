@@ -665,6 +665,8 @@ class OneNoteExporterGUI:
             if progress_cb:
                 progress_cb(i, len(arts), art)
             meta = art.get('meta') or {}
+            if 'real_table' not in art and getattr(self, 'realtable_var', None) is not None:
+                art['real_table'] = bool(self.realtable_var.get())
             ok = self.onenote.create_page(art, title_prefix=fill_template(prefix, meta),
                                           footer_presets=footer_presets,
                                           top_keyword=fill_template(keyword, meta))
@@ -899,8 +901,10 @@ class OneNoteExporterGUI:
         self.last_run_lbl.pack(side=tk.LEFT, padx=(0, 8))
         self.wait_limit_var = tk.BooleanVar(value=True)
         self.autofix_var = tk.BooleanVar(value=True)
+        self.realtable_var = tk.BooleanVar(value=False)
         for text, var in [('한도에 걸리면 기다렸다 이어 쓰기', self.wait_limit_var),
-                          ('검사에 걸린 원고는 그 편만 자동으로 다시 쓰기', self.autofix_var)]:
+                          ('검사에 걸린 원고는 그 편만 자동으로 다시 쓰기', self.autofix_var),
+                          ("표를 OneNote 표로 넣기 (끄면 '칸 | 칸' 한 줄씩 — 로톡용)", self.realtable_var)]:
             tk.Checkbutton(lc._top, text=text, variable=var, font=(F, 8), bg=C['bg'],
                            fg=C['subtext'], activebackground=C['bg'], selectcolor=C['white']
                            ).pack(side=tk.RIGHT, padx=(0, 8))
@@ -1229,6 +1233,7 @@ class OneNoteExporterGUI:
             '계정': self.account_var.get(),
             '자동내보내기': bool(self.auto_export_var.get()),
             '자동다시쓰기': bool(self.autofix_var.get()),
+            '진짜표': bool(self.realtable_var.get()),
             '한도대기': bool(self.wait_limit_var.get()),
             '사례방식': self.source_var.get(),   # 엑셀 사례 / 직접 입력 — 프로젝트마다 기억
             '묶음수': self._batch_n(),
@@ -1281,6 +1286,7 @@ class OneNoteExporterGUI:
             self.account_var.set(str(s.get('계정')))
         self.auto_export_var.set(bool(s.get('자동내보내기', True)))
         self.autofix_var.set(bool(s.get('자동다시쓰기', True)))
+        self.realtable_var.set(bool(s.get('진짜표', False)))
         self.wait_limit_var.set(bool(s.get('한도대기', True)))
         self._apply_section(s.get('원노트섹션', ''))
         self._loaded_project = p.name
@@ -1883,6 +1889,7 @@ class OneNoteExporterGUI:
                 group = f'{stamp}_{safe}'
                 for a in arts:
                     a['meta'] = meta
+                    a['real_table'] = bool(p.settings.get('진짜표'))
                     a['gen'] = {'project': p.name, 'case_text': case_text, 'account': account,
                                 'group': group, 'file': fpath}
                 self._ui(lambda a=arts: self._add_articles(a))
@@ -2827,6 +2834,8 @@ class OneNoteExporterGUI:
             na = new[0]
             na['number'] = num
             na['meta'], na['gen'] = art.get('meta'), g
+            if 'real_table' in art:
+                na['real_table'] = art['real_table']
             if art.get('page_id') and self.is_connected:
                 res = self._export_articles([na], prefix, keyword, footers, False)
                 if res['success']:

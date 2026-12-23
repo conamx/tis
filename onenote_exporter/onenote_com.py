@@ -111,6 +111,23 @@ def _table_lines(tbl):
     return ''.join(out)
 
 
+TABLE_WIDTH = 460   # 진짜 표 전체 너비(pt) — 칸 글자 수에 비례해 나눔
+
+
+def _table_real(tbl):
+    """표를 OneNote 진짜 표(<one:Table>)로. 칸마다 글자 크기·볼드를 명시해 복붙해도 서식이 남게 함."""
+    rows = [[re.sub(r'\s*<br\s*/?>\s*', ' ', c, flags=re.I).strip() for c in r] for r in tbl['rows']]
+    n = max(len(r) for r in rows)
+    rows = [r + [''] * (n - len(r)) for r in rows]
+    need = [max(4, max(len(r[i]) for r in rows)) for i in range(n)]
+    widths = [max(60.0, TABLE_WIDTH * w / sum(need)) for w in need]
+    cols = ''.join(f'<one:Column index="{i}" width="{w:.1f}" isLocked="true"/>' for i, w in enumerate(widths))
+    body = ''.join('<one:Row>' + ''.join(
+        f'<one:Cell><one:OEChildren>{_oe_para(c, SIZE_BODY, bold=(tbl["header"] and ri == 0))}</one:OEChildren></one:Cell>'
+        for c in r) + '</one:Row>' for ri, r in enumerate(rows))
+    return f'<one:OE><one:Table bordersVisible="true"><one:Columns>{cols}</one:Columns>{body}</one:Table></one:OE>'
+
+
 def build_md_body_xml(article, top_keyword='', footer_presets=None):
     """마크다운형 원고(blocks)를 OneNote <one:OE> 목록 XML 문자열로 만든다.
     표가 없는 글이면 표 부분이 그냥 생략된다."""
@@ -132,7 +149,7 @@ def build_md_body_xml(article, top_keyword='', footer_presets=None):
         elif t == 'bullet':
             parts.append(_oe_para('• ' + b['text']))
         elif t == 'table':
-            parts.append(_table_lines(b))
+            parts.append(_table_real(b) if article.get('real_table') else _table_lines(b))
         else:                                   # para, quote
             parts.append(_oe_para(b.get('text', '')))
     if footer_presets:
