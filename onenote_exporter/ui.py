@@ -267,11 +267,9 @@ class OneNoteExporterGUI:
         tk.Label(cfg, text='섹션', font=(F, 9, 'bold'),
                  bg=C['white'], fg=C['subtext']).grid(row=0, column=0, padx=(12,4), pady=6, sticky='w')
         self.section_var = tk.StringVar(value='(자동)')
-        self.section_cb  = ttk.Combobox(cfg, textvariable=self.section_var,
-                                         state='readonly', width=22, font=(F, 9))
-        self.section_cb.grid(row=0, column=1, padx=(0,3), pady=6)
-        self.section_cb.bind('<<ComboboxSelected>>', self._on_section)
-        self.section_cb.bind('<Button-1>', lambda e: self._pick_section(self.section_cb))
+        self.section_var.trace_add('write', lambda *_: self._refresh_section_pickers())
+        self._sec_pickers = []
+        self._section_picker(cfg).grid(row=0, column=1, padx=(0,3), pady=6)
 
         tk.Frame(cfg, bg=C['light'], width=1).grid(row=0, column=2, sticky='ns', pady=4)
 
@@ -546,73 +544,56 @@ class OneNoteExporterGUI:
         try:
             secs = self.onenote.get_all_sections()
             self._section_map = {s.display_name(): s for s in secs}
-            self.section_cb['values'] = ['(자동)'] + list(self._section_map.keys())
-            self.section_cb.set('(자동)')
+            self.section_var.set('(자동)')
             self._sync_ai_sections()
             self._log(f"섹션 {len(secs)}개 로드", 'ok')
         except Exception as e:
             self._log(f"섹션 오류: {e}", 'err')
 
-    def _pick_section(self, anchor):
-        """섹션 고르기 창: 검색칸에 치면 바로 걸러짐 (띄어 쓴 낱말 모두 포함), 최근 고른 섹션이 맨 위"""
-        names = list(getattr(self, '_section_map', {}) or {})
-        if not names:
-            self._set_status('섹션을 아직 못 불러왔습니다 — OneNote 연결 후 다시 눌러 주세요', C['orange'])
-            return 'break'
-        recent = [n for n in CONFIG.get('recent_sections', []) if n in names]
-        top = tk.Toplevel(self.root)
-        top.title('섹션 고르기'); top.configure(bg=C['white']); top.transient(anchor.winfo_toplevel())
-        top.geometry(f'+{anchor.winfo_rootx()}+{anchor.winfo_rooty() + anchor.winfo_height()}')
-        q = tk.StringVar()
-        ent = tk.Entry(top, textvariable=q, font=(F, 10), relief=tk.FLAT, bg=C['bg'], width=42)
-        ent.pack(fill=tk.X, padx=8, pady=(8, 2), ipady=5)
-        tk.Label(top, text='검색: 노트북·섹션 이름 일부 (예: 이현권 로앤)  ·  Enter 선택  ·  Esc 닫기',
-                 font=(F, 8), bg=C['white'], fg=C['subtext']).pack(anchor='w', padx=8)
-        fr = tk.Frame(top, bg=C['white']); fr.pack(fill=tk.BOTH, expand=True, padx=8, pady=(4, 8))
-        lb = tk.Listbox(fr, font=(F, 10), height=18, width=44, relief=tk.FLAT, bg=C['white'],
-                        selectbackground=C['accent'], selectforeground='white', activestyle='none',
-                        highlightthickness=1, highlightbackground=C['light'])
-        sb = tk.Scrollbar(fr, command=lb.yview); lb.config(yscrollcommand=sb.set)
-        lb.pack(side=tk.LEFT, fill=tk.BOTH, expand=True); sb.pack(side=tk.RIGHT, fill=tk.Y)
-        rows = []
+    def _section_picker(self, parent):
+        """OneNote처럼 노트북(대구분) ▾ + 섹션(소구분) ▾ 두 칸. 메인 창·AI 창이 같은 section_var를 씀"""
+        fr = tk.Frame(parent, bg=parent['bg'])
+        nb_var, sec_var = tk.StringVar(), tk.StringVar()
 
-        def fill(*_):
-            words = q.get().lower().split()
-            if words:
-                rows[:] = [n for n in names if all(w in n.lower() for w in words)]
-            else:
-                rows[:] = recent + ['(자동)'] + [n for n in names if n not in recent]
-            lb.delete(0, tk.END)
-            for i, n in enumerate(rows):
-                lb.insert(tk.END, ('★ ' if not words and i < len(recent) else '   ') + n)
-                if n == self.section_var.get():
-                    lb.itemconfig(i, fg=C['accent'])
-            if rows:
-                lb.selection_set(0); lb.see(0)
+        def on_nb():
+            nb = nb_var.get()
+            if nb == '(자동)':
+                self.section_var.set('(자동)'); self._on_section(None); return
+            secs = [x.name for x in (getattr(self, '_section_map', {}) or {}).values() if x.notebook == nb]
+            sec_dd.set_values(secs)
+            cur = self._section_map.get(self.section_var.get())
+            if cur is None or cur.notebook != nb:
+                sec_var.set('섹션 고르기')     # 노트북만 바꾸면 섹션을 바로 고르게 메뉴를 펼침
+                fr.after(50, lambda: sec_dd.nametowidget(sec_dd['menu']).post(
+                    sec_dd.winfo_rootx(), sec_dd.winfo_rooty() + sec_dd.winfo_height()))
 
-        def choose(*_):
-            sel = lb.curselection()
-            if not sel:
-                return
-            n = rows[sel[0]]
-            top.destroy()
-            self.section_var.set(n)
+        def on_sec():
+            self.section_var.set(f'{nb_var.get()} > {sec_var.get()}')
             self._on_section(None)
-            if n != '(자동)':
-                CONFIG['recent_sections'] = [n] + [x for x in recent if x != n][:4]
-                app_config.save_config()
+        nb_dd = self._dropdown(fr, width=12, var=nb_var, command=on_nb)
+        sec_dd = self._dropdown(fr, width=18, var=sec_var, command=on_sec)
+        nb_dd.pack(side=tk.LEFT)
+        tk.Label(fr, text='›', font=(F, 11), bg=fr['bg'], fg=C['subtext']).pack(side=tk.LEFT, padx=4)
+        sec_dd.pack(side=tk.LEFT)
+        self._sec_pickers.append((fr, nb_var, sec_var, nb_dd, sec_dd))
+        self._refresh_section_pickers()
+        return fr
 
-        def move(d):
-            sel = lb.curselection()
-            i = max(0, min(len(rows) - 1, (sel[0] if sel else -1) + d))
-            lb.selection_clear(0, tk.END); lb.selection_set(i); lb.see(i)
-            return 'break'
-        q.trace_add('write', fill)
-        ent.bind('<Down>', lambda e: move(1)); ent.bind('<Up>', lambda e: move(-1))
-        ent.bind('<Return>', choose); lb.bind('<Return>', choose); lb.bind('<ButtonRelease-1>', choose)
-        top.bind('<Escape>', lambda e: top.destroy())
-        fill(); ent.focus_set()
-        return 'break'
+    def _refresh_section_pickers(self):
+        """섹션 목록이 바뀌거나 다른 곳에서 섹션을 바꾸면 두 칸 표시를 맞춤"""
+        smap = getattr(self, '_section_map', {}) or {}
+        nbs = list(dict.fromkeys(x.notebook for x in smap.values()))
+        cur = smap.get(self.section_var.get())
+        for item in list(getattr(self, '_sec_pickers', [])):
+            fr, nb_var, sec_var, nb_dd, sec_dd = item
+            if not fr.winfo_exists():
+                self._sec_pickers.remove(item); continue
+            nb_dd.set_values(['(자동)'] + nbs)
+            if cur:
+                nb_var.set(cur.notebook); sec_var.set(cur.name)
+                sec_dd.set_values([x.name for x in smap.values() if x.notebook == cur.notebook])
+            else:
+                nb_var.set('(자동)'); sec_var.set('—'); sec_dd.set_values([])
 
     def _on_section(self, _):
         val = self.section_var.get()
@@ -907,10 +888,7 @@ class OneNoteExporterGUI:
         ob.pack(fill=tk.X, padx=12, pady=(6, 10))
         tk.Label(ob, text='섹션', font=(F, 9), bg=C['white'], fg=C['subtext'], width=7,
                  anchor='w').grid(row=0, column=0, sticky='w', pady=3)
-        self.section_dd = self._dropdown(ob, width=30, var=self.section_var,
-                                         command=lambda: self._on_section(None))
-        self.section_dd.grid(row=0, column=1, columnspan=3, sticky='w', pady=3)
-        self.section_dd.bind('<Button-1>', lambda e: self._pick_section(self.section_dd))
+        self._section_picker(ob).grid(row=0, column=1, columnspan=3, sticky='w', pady=3)
         self._sync_ai_sections()
         tk.Checkbutton(ob, text='하단 구분선', variable=self.footer_var, font=(F, 9),
                        bg=C['white'], fg=C['subtext'], activebackground=C['white'],
@@ -1082,9 +1060,7 @@ class OneNoteExporterGUI:
         self._on_source()
 
     def _sync_ai_sections(self):
-        if getattr(self, 'section_dd', None) and self.section_dd.winfo_exists():
-            self.section_dd.set_values(['(자동)'] + list(self._section_map.keys()))
-            self.section_var.set(self.section_var.get())   # 표시 갱신
+        self._refresh_section_pickers()
         if getattr(self, '_pending_section', None):
             self._apply_section(self._pending_section)
 
