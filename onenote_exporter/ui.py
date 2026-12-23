@@ -904,7 +904,7 @@ class OneNoteExporterGUI:
         self.realtable_var = tk.BooleanVar(value=False)
         for text, var in [('한도에 걸리면 기다렸다 이어 쓰기', self.wait_limit_var),
                           ('검사에 걸린 원고는 그 편만 자동으로 다시 쓰기', self.autofix_var),
-                          ("표를 OneNote 표로 넣기 (끄면 '칸 | 칸' 한 줄씩 — 로톡용)", self.realtable_var)]:
+                          ("표를 칸 있는 표로 넣기 (로톡은 끔)", self.realtable_var)]:
             tk.Checkbutton(lc._top, text=text, variable=var, font=(F, 8), bg=C['bg'],
                            fg=C['subtext'], activebackground=C['bg'], selectcolor=C['white']
                            ).pack(side=tk.RIGHT, padx=(0, 8))
@@ -1286,7 +1286,7 @@ class OneNoteExporterGUI:
             self.account_var.set(str(s.get('계정')))
         self.auto_export_var.set(bool(s.get('자동내보내기', True)))
         self.autofix_var.set(bool(s.get('자동다시쓰기', True)))
-        self.realtable_var.set(bool(s.get('진짜표', False)))
+        self.realtable_var.set(proj.real_table(p))
         self.wait_limit_var.set(bool(s.get('한도대기', True)))
         self._apply_section(s.get('원노트섹션', ''))
         self._loaded_project = p.name
@@ -1889,7 +1889,7 @@ class OneNoteExporterGUI:
                 group = f'{stamp}_{safe}'
                 for a in arts:
                     a['meta'] = meta
-                    a['real_table'] = bool(p.settings.get('진짜표'))
+                    a['real_table'] = proj.real_table(p)
                     a['gen'] = {'project': p.name, 'case_text': case_text, 'account': account,
                                 'group': group, 'file': fpath}
                 self._ui(lambda a=arts: self._add_articles(a))

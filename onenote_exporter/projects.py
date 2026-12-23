@@ -303,6 +303,12 @@ def own_title(body):
     return m.group(1).strip().strip('*').strip() if m else next((l.strip() for l in (body or '').split('\n') if l.strip()), '')
 
 
+def real_table(project):
+    """표를 OneNote 진짜 표로 넣을지. 설정에 없으면: 이름에 '로톡'이 있으면 '칸 | 칸' 줄(로톡 편집기용), 아니면 진짜 표"""
+    v = project.settings.get('진짜표')
+    return ('로톡' not in project.name) if v is None else bool(v)
+
+
 def banned_hits(body, project):
     """원고 1편에 들어간 금지문구 목록"""
     return [w for w in (project.settings.get('검사') or {}).get('금지문구', []) if w and w in body]
