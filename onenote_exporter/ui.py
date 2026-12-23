@@ -1625,6 +1625,8 @@ class OneNoteExporterGUI:
         lock = threading.Lock()          # 통계·사용기록
         export_q = queue.Queue()         # OneNote는 이 스레드 하나가 순서대로 넣음 (작업자는 기다리지 않고 다음 사례로)
         busy = {a: False for a in accounts}   # 사례를 손에 쥐고 있는 계정
+        cur = {}                               # 계정별 지금 쓰는 사례 (예상 못 한 오류 때 되돌리려고)
+        crashes = {}
         multi = len(accounts) > 1
         per = int(p.settings.get('편수', 10) or 10)
         own = p.own_format   # 지침 자체 형식(글1 / 제목: …) → '# N' 번호 기준 이어 쓰기·검사는 건너뜀
@@ -1702,6 +1704,7 @@ class OneNoteExporterGUI:
                 return False
 
             while not self.gen_stop.is_set():
+                cur.pop(account, None)
                 if self.gen_soft.is_set():   # 지금 것까지만: 새 사례는 안 잡음
                     busy[account] = False
                     self._ui(lambda: self._prog_clear(key))
@@ -1709,6 +1712,7 @@ class OneNoteExporterGUI:
                 busy[account] = True
                 try:
                     idx, job = q.get_nowait()
+                    cur[account] = (idx, job)
                 except queue.Empty:
                     busy[account] = False
                     if any(busy.values()):   # 다른 계정이 작업 중이면 그 계정이 한도로 돌려놓는 사례를 받으려고 대기
@@ -1744,7 +1748,7 @@ class OneNoteExporterGUI:
                     log(f'{tag} 실패: {e}', 'err')
                     partial = getattr(e, 'partial', '')
                     if partial and len(partial) > 200:
-                        safe = (case.key if case else '직접입력').replace('/', '_').replace('\\', '_')
+                        safe = re.sub(r'[\\/:*?"<>|\s]+', '_', case.key if case else '직접입력')[:60]   # 윈도 파일 이름에 못 쓰는 글자
                         pp = os.path.join(out_dir, datetime.now().strftime('%H%M%S') + f'_{safe}_미완성.md')
                         with open(pp, 'w', encoding='utf-8') as f:
                             f.write(partial)
@@ -1855,7 +1859,7 @@ class OneNoteExporterGUI:
                     log(f'  ⚠ {"# " + num + " " if num else ""}{msg}', 'warn')
 
                 stamp = datetime.now().strftime('%H%M%S')
-                safe = (case.key if case else '직접입력').replace('/', '_').replace('\\', '_')
+                safe = re.sub(r'[\\/:*?"<>|\s]+', '_', case.key if case else '직접입력')[:60]   # 윈도 파일 이름에 못 쓰는 글자
                 fpath = os.path.join(out_dir, f'{stamp}_{safe}.md')
                 with open(fpath, 'w', encoding='utf-8') as f:
                     f.write(text)
@@ -1925,10 +1929,42 @@ class OneNoteExporterGUI:
                 done_case(arts, case, tag, t0, exported)
 
         def run_worker(a):
-            try:
-                worker(a)
-            finally:
-                busy[a] = False   # 예외로 죽어도 다른 계정이 기다리지 않게
+            # 예상 못 한 오류로 작업자가 조용히 죽으면 진행 줄이 멈춘 채 남고 사례도 사라짐 → 기록하고 계속
+            import traceback
+            while True:
+                try:
+                    worker(a)
+                    return
+                except Exception as e:
+                    fn = '(저장 실패)'
+                    try:
+                        os.makedirs(app_config.LOG_DIR, exist_ok=True)
+                        fn = os.path.join(app_config.LOG_DIR, datetime.now().strftime('오류_%Y%m%d_%H%M%S.txt'))
+                        with open(fn, 'w', encoding='utf-8') as f:
+                            f.write(f'{_acc_name(a)} · 사례 {cur.get(a, ("?", ("?",)))[1][0]}\n\n{traceback.format_exc()}')
+                    except Exception:
+                        pass
+                    self._ui(lambda: self._prog_clear(a))
+                    got = cur.pop(a, None)
+                    why = f'{type(e).__name__}: {e}'[:120]
+                    if got:
+                        idx, job = got
+                        crashes[idx] = crashes.get(idx, 0) + 1
+                        if crashes[idx] < 2:
+                            q.put((idx, tuple(job[:3])))
+                            log(f'{_acc_name(a)} [{idx}/{total}] {job[0]} — 오류로 끊겨서 다시 씁니다 ({why}) · '
+                                f'원인 기록: logs\\{os.path.basename(fn)}', 'err')
+                        else:
+                            stats['failed'].append(tuple(job[:3]) + ('', '오류: ' + why))
+                            finish(False)
+                            log(f'{_acc_name(a)} [{idx}/{total}] {job[0]} — 같은 오류가 또 나서 건너뜀 ({why}) · '
+                                f'원인 기록: logs\\{os.path.basename(fn)}', 'err')
+                    else:
+                        log(f'{_acc_name(a)} — 오류 ({why}) · 원인 기록: logs\\{os.path.basename(fn)}', 'err')
+                    if self.gen_stop.is_set():
+                        return
+                finally:
+                    busy[a] = False   # 예외로 죽어도 다른 계정이 기다리지 않게
         running = [True]
 
         def watchdog():
