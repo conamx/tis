@@ -667,6 +667,62 @@ _TABLE_SEP_CELL = re.compile(r'^:?-{1,}:?$')
 _HR_RE          = re.compile(r'^(?:-{3,}|\*{3,}|_{3,})$')
 
 
+_PLAIN_HEAD_RE = re.compile(r'^\d{1,2}\.\s+\S.{0,70}$')
+_PLAIN_KEEP_RE = re.compile(r'^(?:기준일|작성|감수|#\S)')
+
+
+def _plain_to_md(text):
+    """채팅 화면에서 복사해 마크다운 표시(##, -, |)가 빠진 원고를 마크다운으로 되돌린다.
+    첫 줄 = 제목, '한눈에 보기'·'목차'·'1. 질문?' 줄 = 소제목, 탭으로 나뉜 줄 = 표,
+    빈 줄 없이 붙은 여러 줄 = 목록 (한눈에 보기 아래는 •, 그 밖은 1. 2. …). 해당 형식이 아니면 None."""
+    if re.search(r'(?m)^[ \t]*(?:#{1,6}[ \t]|\||[-*][ \t]|글[ \t]*\d+[ \t]*$)', text) or \
+            re.search(r'Focus Keyword|포커스\s*키워드|요약문', text):
+        return None
+    # OneNote에서 복사한 목록은 '\t•\t글' / '\t1.\t글' → 앞 탭과 표시 뒤 탭을 없앰 (표로 오인 방지)
+    lines = [re.sub(r'^\t*(?:([•·]|\d{1,2}\.)\t)?', lambda m: (m.group(1) + ' ') if m.group(1) else '', l.rstrip())
+             for l in text.strip().split('\n')]
+    strip = [l.strip() for l in lines]
+
+    def is_head(l, i=None):
+        if re.match(r'^(?:한눈에 보기|목차)\b', l):
+            return True
+        if not _PLAIN_HEAD_RE.match(l) or l.endswith(('.', '다')):
+            return False
+        # 목차의 '1. 질문?' 줄은 뒤에 같은 줄(진짜 소제목)이 또 나오므로 소제목이 아님
+        return i is None or l not in strip[i + 1:]
+    heads = sum(1 for k, l in enumerate(strip) if is_head(l, k))
+    if heads < 2 and not any('\t' in l for l in lines):
+        return None
+    out = [lines[0].strip(), '']
+    i, sect = 1, ''
+    while i < len(lines):
+        l = lines[i].strip()
+        if not l:
+            out.append(''); i += 1; continue
+        if is_head(l, i):
+            sect = l
+            out += ['', '## ' + l]; i += 1; continue
+        if '\t' in lines[i]:                         # 표
+            rows = []
+            while i < len(lines) and '\t' in lines[i]:
+                rows.append('| ' + ' | '.join(c.strip() for c in lines[i].split('\t')) + ' |'); i += 1
+            out += [''] + rows[:1] + ['|' + '---|' * (rows[0].count('|') - 1)] + rows[1:] + ['']
+            continue
+        run = []                                     # 빈 줄 없이 붙은 줄 묶음
+        while i < len(lines) and lines[i].strip() and not is_head(lines[i].strip(), i) and '\t' not in lines[i]:
+            if run and _PLAIN_KEEP_RE.match(lines[i].strip()) and not _PLAIN_KEEP_RE.match(run[-1]):
+                break                                # 목록 바로 뒤 '기준일:' 줄부터는 하단 문구
+            run.append(re.sub(r'^(?:\d{1,2}\.|[•·])\s+', '', lines[i].strip())); i += 1
+        if len(run) >= 2 and not any(_PLAIN_KEEP_RE.match(r) or re.match(r'^[QA]\.', r) for r in run):
+            if sect.startswith('한눈에 보기'):
+                out += ['- ' + r for r in run]
+            else:
+                out += [f'{k}. {r}' for k, r in enumerate(run, 1)]
+        else:
+            out += [f'**{r}**' if r.startswith('Q.') else r for r in run]
+    return '# 1\n' + '\n'.join(out) + '\n'
+
+
 def _split_md_articles(text):
     """'# 1', '# 2' ... 번호 단독 줄로 글을 분리. 해당 형식이 아니면 None."""
     ms = list(_MD_MARKER_RE.finditer(text))
@@ -933,6 +989,7 @@ class ArticleParser:
         if re.search(r'(?m)^[ \t]*(?:\*\*)?(?:제목[ \t]*[:：]|\[제목\])', text):
             text = re.sub(r'(?m)^[ \t]*#{1,3}[ \t]*(\d{1,2})[ \t]*$', r'글\1', text)
 
+        text = _plain_to_md(text) or text   # 채팅 화면에서 복사한 원고(마크다운 표시 빠짐) → 마크다운으로
         # 마크다운형 원고 ("# 1" 번호줄)는 전용 파서로 처리
         md_parts = _split_md_articles(text)
         if md_parts:
