@@ -202,16 +202,26 @@ _topic_lock = threading.Lock()
 
 
 def next_topic(project):
-    """설정 '주제' 목록에서 다음 주제를 꺼내고 위치('주제_다음')를 저장. 목록이 없으면 None.
-    shortcut: 실패해서 다시 쓰는 묶음도 새 주제를 받음(앞 주제는 건너뜀), 목록이 한 바퀴 돌면 처음부터."""
+    """설정 '주제' 목록에서 다음 묶음의 주제를 꺼내고 위치('주제_다음')를 저장. 목록이 없으면 None.
+    '주제당_묶음'이 n이면 한 주제를 n개 묶음으로 나눠 씀 (예: 20편 = 10편 × 2).
+    shortcut: 실패해서 다시 쓰는 묶음도 새 위치를 받음(그 몫은 건너뜀), 목록이 한 바퀴 돌면 처음부터."""
     with _topic_lock:
         s = project.settings
         topics = [t for t in s.get('주제') or [] if str(t).strip()]
         if not topics:
             return None
-        i = int(s.get('주제_다음', 0) or 0) % len(topics)
-        save_settings(project, {'주제_다음': (i + 1) % len(topics)})
-        return topics[i]
+        n = max(1, int(s.get('주제당_묶음', 1) or 1))
+        c = int(s.get('주제_다음', 0) or 0) % (len(topics) * n)
+        save_settings(project, {'주제_다음': (c + 1) % (len(topics) * n)})
+        topic, k = topics[c // n], c % n + 1
+        if n == 1:
+            return topic
+        per = int(s.get('편수', 10) or 10)
+        return (f'{topic}\n(이 주제는 총 {per * n}편을 {n}번에 나눠 쓴다. 이번은 {k}/{n}번째 묶음으로 '
+                f'전체 {per * n}편 중 {(k - 1) * per + 1}~{k * per}번째에 해당하는 {per}편만 쓴다. '
+                f'원고 번호는 # 1부터 다시 매긴다. 전체 {per * n}편의 질문·상황 배정을 먼저 정한 뒤 이번 몫만 쓰고, '
+                f'다른 묶음 몫과 질문·상황이 겹치지 않게 한다.'
+                + (s.get('묶음안내', {}).get(str(k), '') and ' ' + s['묶음안내'][str(k)]) + ')')
 
 
 def auto_prompt(project, k=1, total=1, trigger='글 줘'):
@@ -365,7 +375,8 @@ def ref_excerpts(project, query, limit=REF_LIMIT):
     if not os.path.isdir(d):
         return ''
     q = re.sub(r'<이미_쓴_제목>.*?</이미_쓴_제목>', ' ', query or '', flags=re.S)
-    q = re.sub(r'\((?:자동 실행|같은 시간에)[^)]*\)', ' ', q)   # 매크로가 붙인 안내문은 검색어가 아님
+    q = re.sub(r'\((?:자동 실행|같은 시간에)[^)]*\)', ' ', q)
+    q = re.sub(r'\(이 주제는 총.*', ' ', q)   # 나눠 쓰기 안내문 (한 줄)   # 매크로가 붙인 안내문은 검색어가 아님
     words = set()
     for w in re.findall(r'[가-힣A-Za-z0-9]{2,}', q):
         for x in (w, _REF_TAIL.sub('', w)):
