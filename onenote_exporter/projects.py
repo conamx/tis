@@ -11,6 +11,7 @@
 import json
 import os
 import re
+import threading
 
 from app_config import PROJECTS_DIR
 
@@ -197,9 +198,28 @@ def recent_titles(project, limit=150):
     return out[:limit]
 
 
+_topic_lock = threading.Lock()
+
+
+def next_topic(project):
+    """설정 '주제' 목록에서 다음 주제를 꺼내고 위치('주제_다음')를 저장. 목록이 없으면 None.
+    shortcut: 실패해서 다시 쓰는 묶음도 새 주제를 받음(앞 주제는 건너뜀), 목록이 한 바퀴 돌면 처음부터."""
+    with _topic_lock:
+        s = project.settings
+        topics = [t for t in s.get('주제') or [] if str(t).strip()]
+        if not topics:
+            return None
+        i = int(s.get('주제_다음', 0) or 0) % len(topics)
+        save_settings(project, {'주제_다음': (i + 1) % len(topics)})
+        return topics[i]
+
+
 def auto_prompt(project, k=1, total=1, trigger='글 줘'):
     """사례 없이 뽑는 프로젝트의 요청문 (지침의 '글 줘' 트리거 + 이미 쓴 제목)"""
     msg = trigger
+    topic = next_topic(project)
+    if topic:
+        msg += '\n' + topic
     # 자동 실행엔 답할 사람이 없음 → 지침이 '확인 질문'을 허용해도 묻지 말고 바로 쓰게 (질문만 오면 원고 0편으로 사용량만 씀)
     msg += ('\n\n(자동 실행이라 질문에 답할 사람이 없다. 확인 질문 없이 바로 원고를 출력한다. '
             '분야·주제·키워드가 정해지지 않았으면 지침 범위 안에서 직접 정해서 쓴다.)')
@@ -311,7 +331,7 @@ def own_title(body):
 
 REF_DIR = '자료'        # 큰 참고자료(PDF에서 뽑은 글자). 통째로 안 보내고 요청과 관련된 쪽만 발췌해서 보냄
 REF_LIMIT = 40000      # 한 번에 AI에 같이 보낼 발췌 최대 글자 수
-_REF_STOP = {'원고', '작성', '써줘', '지침', '키워드', '관련', '주제', '자동', '묶음'}
+_REF_STOP = {'MODE', 'SEX', 'FAMILY', '성범죄', '가사', '주제군', '원고', '작성', '써줘', '지침', '키워드', '관련', '주제', '자동', '묶음'}
 _REF_TAIL = re.compile(r'(으로|에서|에게|하면|인가요|되나요|나요|은|는|이|가|을|를|에|의|도|로|와|과)$')
 
 
