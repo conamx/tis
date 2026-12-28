@@ -270,7 +270,8 @@ def check_output(text, project, case_id=''):
         for phrase, mn in (rules.get('원고당_최소횟수') or {}).items():
             c = body.count(phrase)
             if c < int(mn):
-                issues.append((num, f'"{phrase}" {c}회 (최소 {mn}회)'))
+                issues.append((num, '표가 없음 (Markdown 표 | 칸 | 칸 | 으로 넣을 것)' if phrase == '|'
+                               else f'"{phrase}" {c}회 (최소 {mn}회)'))
         for phrase in rules.get('금지문구', []):
             if phrase and phrase in body:
                 issues.append((num, f'금지 문구 "{phrase}" 포함'))
