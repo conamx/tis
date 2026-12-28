@@ -236,9 +236,65 @@ def next_topic(project):
                 + (s.get('묶음안내', {}).get(str(k), '') and ' ' + s['묶음안내'][str(k)]) + ')')
 
 
+KEYWORD_FILE = '키워드.xlsx'
+_KW_RE = re.compile(r'[가-힣A-Za-z0-9]{2,30}')
+
+
+def load_keywords(project):
+    """프로젝트 폴더 '키워드.xlsx' (또는 키워드.txt): 첫 두 칸에서 키워드, 같은 행에 'ㅇ'이 있으면 이미 쓴 것.
+    반환 [(키워드, 썼음)] 순서대로. 파일이 없으면 []."""
+    out, seen = [], set()
+    xp, tp = os.path.join(project.folder, KEYWORD_FILE), os.path.join(project.folder, '키워드.txt')
+    rows = []
+    if os.path.exists(xp):
+        import openpyxl
+        wb = openpyxl.load_workbook(xp, read_only=True, data_only=True)
+        for r in wb.worksheets[0].iter_rows(values_only=True):
+            rows.append([('' if c is None else str(c).strip()) for c in r])
+        wb.close()
+    elif os.path.exists(tp):
+        rows = [l.split() for l in _read_text(tp).splitlines()]
+    for r in rows:
+        k = next((c for c in r[:2] if _KW_RE.fullmatch(c) and c not in ('키워드', '날짜', '사용', '노출률') and not c.isdigit()), '')
+        if k and k not in seen:
+            seen.add(k); out.append((k, 'ㅇ' in r))
+    return out
+
+
+def keyword_tag(k):
+    """제목 앞에 붙일 모양: '변호사'가 없으면 붙임 (몰카초범 → 몰카초범변호사)"""
+    return k if '변호사' in k else k + '변호사'
+
+
+def next_keywords(project):
+    """안 쓴 키워드를 편수만큼 꺼내 '키워드_사용'에 기록. 키워드 파일이 없으면 None.
+    shortcut: 실패한 묶음의 키워드도 쓴 것으로 남음(다시 쓰려면 설정 '키워드_사용'에서 지움)."""
+    with _topic_lock:
+        kws = load_keywords(project)
+        if not kws:
+            return None
+        s = project.settings
+        used = set(s.get('키워드_사용') or [])
+        n = int(s.get('편수', 5) or 5)
+        left = [k for k, done in kws if not done and k not in used]
+        step = max(1, len(left) // n)          # 목록이 비슷한 말끼리 붙어 있음 → 띄엄띄엄 골라 묶음 안 주제를 섞음
+        pick = left[::step][:n]
+        if not pick:
+            return None
+        save_settings(project, {'키워드_사용': sorted(used | set(pick))})
+        return pick
+
+
 def auto_prompt(project, k=1, total=1, trigger='글 줘'):
     """사례 없이 뽑는 프로젝트의 요청문 (지침의 '글 줘' 트리거 + 이미 쓴 제목)"""
-    if trigger.replace(' ', '') in ('글줘', 'ㄱㄱ', 'ㄱ'):
+    kws = next_keywords(project) if trigger.replace(' ', '') in ('글줘', 'ㄱㄱ', 'ㄱ') else None
+    if kws:
+        msg = (trigger + '\n' + (project.settings.get('키워드_머리') or '') +
+               '\n이번 묶음은 원고마다 아래 검색키워드 하나씩을 배정한다. 각 원고는 그 키워드로 검색한 독자의 질문에 '
+               '직접 답하는 독립 칼럼으로 쓰고, 대표 검색어로 그 키워드를 본문에 자연스럽게 쓴다. '
+               '제목에는 [ ] 접두어를 쓰지 않는다(프로그램이 붙인다).\n'
+               + '\n'.join(f'# {i}: {k}' for i, k in enumerate(kws, 1)))
+    elif trigger.replace(' ', '') in ('글줘', 'ㄱㄱ', 'ㄱ'):
         msg = trigger
         topic = next_topic(project)
         if topic:

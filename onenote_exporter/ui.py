@@ -127,7 +127,7 @@ def case_meta(case=None, text=''):
                 '시트': case.sheet}
     m = _CASE_NO_RE.search(text or '')
     k = re.search(r'(?:키워드|주제군):[ \t]*([^\n(]+)', text or '')   # 주제 목록·짧은 입력의 키워드 → {키워드}
-    return {'사건번호': m.group().replace(' ', '') if m else '', '키워드': k.group(1).strip() if k else ''}
+    return {'사건번호': m.group().replace(' ', '') if m else '', '키워드': proj.keyword_tag(k.group(1).strip()) if k else ''}
 
 
 def fill_template(tpl, meta=None):
@@ -1950,6 +1950,9 @@ class OneNoteExporterGUI:
                 group = f'{stamp}_{safe}'
                 for a in arts:
                     a['meta'] = meta
+                    kw = re.search(rf"(?m)^# {a.get('number')}: (\S+)$", case_text or '')   # 원고별 배정 키워드
+                    if kw:
+                        a['meta'] = dict(meta, 키워드=proj.keyword_tag(kw.group(1)))
                     a['real_table'] = proj.real_table(p)
                     a['gen'] = {'project': p.name, 'case_text': case_text, 'account': account,
                                 'group': group, 'file': fpath}
