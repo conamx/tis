@@ -704,14 +704,14 @@ class OneNoteExporterGUI:
 
     def _reviewer_for_notebook(self, art):
         """같은 원고라도 넣는 노트북에 따라 감수 변호사 이름을 바꿈 (설정 '노트북별_감수': {"이현권": "이현권 변호사"})
-        노트북 이름에 키가 들어 있으면 '작성·감수 변호사:' 뒤를 그 값으로 바꿈. (자동) 섹션이면 그대로."""
+        노트북·섹션 이름에 키가 들어 있으면 '작성·감수 변호사:' 뒤를 그 값으로 바꿈. (자동) 섹션이면 그대로."""
         pname = (art.get('gen') or {}).get('project')
         sec = (getattr(self, '_section_map', {}) or {}).get(self.section_var.get())
         if not pname or not sec:
             return art
         p = next((x for x in proj.list_projects() if x.name == pname), None)
         rule = next((v for k, v in ((p.settings.get('노트북별_감수') or {}) if p else {}).items()
-                     if k and k in sec.notebook), None)
+                     if k and k in sec.display_name()), None)   # 노트북 또는 섹션 이름
         if not rule:
             return art
         j = re.sub(r'(작성·감수 변호사\s*:\s*)[^"\\\n]+', lambda m: m.group(1) + rule,
