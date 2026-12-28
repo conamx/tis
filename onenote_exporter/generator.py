@@ -162,7 +162,8 @@ def call_codex(prompt, stop_flag=None, timeout=None, system_file=None, progress=
         with open(system_file, encoding='utf-8') as f:
             guide = f.read()
     # 분량 규칙은 짧게 쓰는 Claude에 맞춘 '최소' 기준이라 ChatGPT는 그대로 따르면 너무 길어짐 → 위쪽 한도를 붙임
-    m = re.search(r'공백 제외 ([\d,]+)자 이상', guide + prompt)
+    # 매크로가 설정(검사.본문_최소글자)으로 붙인 문장만 봄 — 지침 본문의 '공백 제외 N자'는 분야별(가사 메인 등)일 수 있음
+    m = re.search(r'서술문이 공백 제외 ([\d,]+)자 이상', guide + prompt)
     cap = ''
     if m:
         mn = int(m.group(1).replace(',', ''))
