@@ -101,7 +101,7 @@ F = '맑은 고딕'
 
 
 # 접두어·키워드에 쓸 수 있는 자리표시 → 글마다 자동으로 채워짐
-#   {사건번호} {범죄명} {결과1} {결과2} {시트} {날짜}(예: 11/24)
+#   {사건번호} {범죄명} {결과1} {결과2} {시트} {날짜}(예: 11/24) {키워드}(주제 목록·짧은 입력)
 _CASE_NO_RE = re.compile(r'\d{2,4}\s*[가-힣]{1,4}\s*\d{1,7}(?:호)?')
 
 
@@ -126,7 +126,8 @@ def case_meta(case=None, text=''):
                 '결과1': case.result1.replace('\n', ' '), '결과2': case.result2.replace('\n', ' '),
                 '시트': case.sheet}
     m = _CASE_NO_RE.search(text or '')
-    return {'사건번호': m.group().replace(' ', '') if m else ''}
+    k = re.search(r'(?:키워드|주제군):[ \t]*([^\n(]+)', text or '')   # 주제 목록·짧은 입력의 키워드 → {키워드}
+    return {'사건번호': m.group().replace(' ', '') if m else '', '키워드': k.group(1).strip() if k else ''}
 
 
 def fill_template(tpl, meta=None):

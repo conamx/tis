@@ -233,10 +233,13 @@ def next_topic(project):
 
 def auto_prompt(project, k=1, total=1, trigger='글 줘'):
     """사례 없이 뽑는 프로젝트의 요청문 (지침의 '글 줘' 트리거 + 이미 쓴 제목)"""
-    msg = trigger
-    topic = next_topic(project)
-    if topic:
-        msg += '\n' + topic
+    if trigger.replace(' ', '') in ('글줘', 'ㄱㄱ', 'ㄱ'):
+        msg = trigger
+        topic = next_topic(project)
+        if topic:
+            msg += '\n' + topic
+    else:   # 입력칸에 짧게 적은 주제 (예: '준강간') → 목록 대신 이것으로
+        msg = f'글 줘\n키워드: {trigger}'
     # 자동 실행엔 답할 사람이 없음 → 지침이 '확인 질문'을 허용해도 묻지 말고 바로 쓰게 (질문만 오면 원고 0편으로 사용량만 씀)
     msg += ('\n\n(자동 실행이라 질문에 답할 사람이 없다. 확인 질문 없이 바로 원고를 출력한다. '
             '분야·주제·키워드가 정해지지 않았으면 지침 범위 안에서 직접 정해서 쓴다.)')
