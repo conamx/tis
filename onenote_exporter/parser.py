@@ -769,6 +769,15 @@ def _parse_table(lines):
     return {'type': 'table', 'rows': rows, 'header': header}
 
 
+def _bare_table_start(lines, i):
+    """'칸 | 칸' 줄 다음 줄이 구분선(---|---)이거나 칸 수가 같은 '|' 줄이면 표의 시작"""
+    s = lines[i].strip()
+    if '|' not in s or i + 1 >= len(lines) or '|' not in lines[i + 1]:
+        return False
+    nxt = _split_table_row(lines[i + 1])
+    return all(_TABLE_SEP_CELL.match(c) for c in nxt) or len(nxt) == len(_split_table_row(s)) >= 2
+
+
 def _parse_md_blocks(body):
     lines = body.split('\n')
     blocks = []
@@ -789,9 +798,10 @@ def _parse_md_blocks(body):
             blocks.append({'type': 'heading', 'level': len(m.group(1)),
                            'text': m.group(2).strip()})
             i += 1; continue
-        if s.startswith('|'):                    # 표
+        if s.startswith('|') or _bare_table_start(lines, i):   # 표 (앞뒤 '|' 없는 '칸 | 칸' 표도)
             j = i
-            while j < len(lines) and lines[j].strip().startswith('|'):
+            bare = not s.startswith('|')
+            while j < len(lines) and (lines[j].strip().startswith('|') or (bare and '|' in lines[j])):
                 j += 1
             tbl = _parse_table(lines[i:j])
             if tbl:
