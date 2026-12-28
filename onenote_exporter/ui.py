@@ -3367,7 +3367,11 @@ class OneNoteExporterGUI:
             if not p:
                 return
             paths = filedialog.askopenfilenames(parent=w, title='지침·참고 파일 가져오기',
-                                                filetypes=[('텍스트', '*.md *.txt'), ('전체', '*.*')])
+                                                filetypes=[('텍스트·PDF', '*.md *.txt *.pdf'), ('전체', '*.*')])
+            pdfs = [x for x in paths if x.lower().endswith('.pdf')]
+            paths = [x for x in paths if x not in pdfs]
+            if pdfs:
+                import_pdfs(p, pdfs)
             last = None
             for src in paths:
                 name = os.path.basename(src)
@@ -3384,6 +3388,28 @@ class OneNoteExporterGUI:
                 save_cur(); st['cur'] = None
                 refresh(('file', p.name, last))
                 offer_rules(p)
+
+        def import_pdfs(p, pdfs):
+            """PDF는 통째로 못 보내므로 글자만 뽑아 '자료' 폴더에 둠 → 원고 쓸 때 관련 쪽만 발췌해 보냄"""
+            def run():
+                for src in pdfs:
+                    nm = os.path.basename(src)
+                    say = lambda t: self._ui(lambda t=t: info.winfo_exists() and info.config(text=t, fg=C['orange']))
+                    say(f'{nm} 글자 뽑는 중… (큰 책은 몇 분 걸림)')
+                    try:
+                        n, empty, chars = proj.import_pdf(p, src, progress=lambda i, t: say(f'{nm} 글자 뽑는 중 {i}/{t}쪽'))
+                    except Exception as e:
+                        self._ui(lambda e=e, nm=nm: messagebox.showerror('PDF 가져오기', f'{nm}\n{e}', parent=w)); continue
+                    if empty > n * 0.8:
+                        msg = (f'{nm}: {n}쪽 중 {empty}쪽에서 글자를 못 찾았습니다.\n스캔 이미지뿐인 PDF라 글자 인식(OCR)을 '
+                               '먼저 해야 합니다. 이대로는 원고에 쓸 수 없습니다.')
+                    else:
+                        msg = (f'{nm}: {n}쪽 · {chars:,}자를 \'{proj.REF_DIR}\' 폴더에 넣었습니다.\n\n'
+                               f'원고를 쓸 때 입력칸 낱말(예: 카메라등이용촬영, 친권)이 많이 나오는 쪽을 골라 '
+                               f'최대 {proj.REF_LIMIT:,}자까지 AI에게 같이 보냅니다.')
+                    self._ui(lambda m=msg: (info.winfo_exists() and info.config(text=''),
+                                            messagebox.showinfo('PDF 가져오기', m, parent=w)))
+            threading.Thread(target=run, daemon=True).start()
 
         def delete_item():
             cur = st['cur']

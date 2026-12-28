@@ -432,7 +432,10 @@ def generate(project, case_text, stop_flag=None, account=None, progress=None, si
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
             f.write(system)
         try:
-            msg = case_text.strip() + (('\n\n' + extra.strip()) if extra else '')
+            from projects import ref_excerpts   # 함수 안 import: 순환 import 방지
+            ref = ref_excerpts(project, case_text)
+            msg = case_text.strip() + (('\n\n' + extra.strip()) if extra else '') + \
+                (('\n\n<참고자료_발췌>\n' + ref + '\n</참고자료_발췌>') if ref else '')
             text = call_claude_cli(msg, stop_flag=stop_flag, system_file=sys_path, **opts)
         except AIError as e:
             # 아주 오래된 Claude Code라 옵션을 모르면 예전 방식(지침을 메시지에 같이)으로 재시도

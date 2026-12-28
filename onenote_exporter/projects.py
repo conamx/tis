@@ -134,6 +134,9 @@ class Project:
             '- 위 지침에서 언급하는 프로젝트 소스 파일은 위 <프로젝트_소스> 블록으로 제공된다. '
             '제공되지 않은 파일은 없는 것으로 보고 지침 본문 기준으로 작성한다.\n'
             + length_rule
+            + ('- 지침이 말하는 PDF(교재·판례 등)는 통째로 제공되지 않는다. 요청과 관련된 쪽만 사용자 메시지의 '
+               '<참고자료> 블록으로 발췌해 준다. 발췌에 없는 내용은 그 PDF에서 확인할 수 없는 것으로 본다.\n'
+               if os.path.isdir(os.path.join(self.folder, REF_DIR)) else '')
             + '- 사건자료에 나오는 사람 이름(피의자·피고인·피해자·관련인 실명)은 원고에 절대 쓰지 않는다. '
             '필요하면 \'의뢰인\', \'상대방\' 등으로 바꾼다.\n'
             + out_rule
@@ -304,6 +307,71 @@ def own_title(body):
     """지침 형식 원고 1편의 제목 ('제목:' 줄, 없으면 첫 줄)"""
     m = re.search(r'(?m)^[ \t]*(?:\*\*)?제목[ \t]*[:：][ \t]*(?:\*\*)?[ \t]*(.+)$', body or '')
     return m.group(1).strip().strip('*').strip() if m else next((l.strip() for l in (body or '').split('\n') if l.strip()), '')
+
+
+REF_DIR = '자료'        # 큰 참고자료(PDF에서 뽑은 글자). 통째로 안 보내고 요청과 관련된 쪽만 발췌해서 보냄
+REF_LIMIT = 40000      # 한 번에 AI에 같이 보낼 발췌 최대 글자 수
+_REF_STOP = {'원고', '작성', '써줘', '지침', '키워드', '관련', '주제', '자동', '묶음'}
+_REF_TAIL = re.compile(r'(으로|에서|에게|하면|인가요|되나요|나요|은|는|이|가|을|를|에|의|도|로|와|과)$')
+
+
+def import_pdf(project, src, progress=None):
+    """PDF 글자를 쪽별로 뽑아 '자료/<이름>.md'로 저장. 반환 (쪽 수, 글자 없는 쪽 수, 글자 수).
+    글자 없는 쪽이 대부분이면 스캔 이미지뿐인 PDF(글자 인식 안 된 것)라 쓸 수 없음."""
+    from pypdf import PdfReader
+    reader = PdfReader(src)
+    n, empty, out = len(reader.pages), 0, []
+    for i, page in enumerate(reader.pages, 1):
+        try:
+            t = page.extract_text() or ''
+        except Exception:
+            t = ''
+        t = re.sub(r'[ \t]+', ' ', t).strip()
+        empty += not t
+        out.append(f'=== {i}쪽 ===\n{t}')
+        if progress and i % 10 == 0:
+            progress(i, n)
+    d = os.path.join(project.folder, REF_DIR)
+    os.makedirs(d, exist_ok=True)
+    body = '\n\n'.join(out)
+    with open(os.path.join(d, os.path.splitext(os.path.basename(src))[0] + '.md'), 'w', encoding='utf-8') as f:
+        f.write(body)
+    return n, empty, len(body)
+
+
+def ref_excerpts(project, query, limit=REF_LIMIT):
+    """'자료' 폴더에서 요청 낱말이 많이 나오는 쪽만 골라 limit 글자까지 돌려줌 (없으면 '')"""
+    d = os.path.join(project.folder, REF_DIR)
+    if not os.path.isdir(d):
+        return ''
+    q = re.sub(r'<이미_쓴_제목>.*?</이미_쓴_제목>', ' ', query or '', flags=re.S)
+    q = re.sub(r'\((?:자동 실행|같은 시간에)[^)]*\)', ' ', q)   # 매크로가 붙인 안내문은 검색어가 아님
+    words = set()
+    for w in re.findall(r'[가-힣A-Za-z0-9]{2,}', q):
+        for x in (w, _REF_TAIL.sub('', w)):
+            if len(x) >= 2 and x not in _REF_STOP:
+                words.add(x)
+    if not words:
+        return ''
+    pages = []                                   # (점수, 파일, 쪽, 글)
+    for fn in sorted(os.listdir(d)):
+        if not fn.lower().endswith(TEXT_EXT):
+            continue
+        parts = re.split(r'(?m)^=== (\d+)쪽 ===$', _read_text(os.path.join(d, fn)))
+        chunks = list(zip(parts[1::2], parts[2::2])) if len(parts) > 1 else \
+            [(str(k // 3000 + 1), parts[0][k:k + 3000]) for k in range(0, len(parts[0]), 3000)]
+        for no, t in chunks:
+            sc = sum(min(t.count(w), 5) * len(w) for w in words)
+            if sc:
+                pages.append((sc, fn, int(no), t.strip()))
+    pages.sort(key=lambda x: -x[0])
+    pick, size = [], 0
+    for sc, fn, no, t in pages:
+        if size + len(t) > limit:
+            continue
+        pick.append((fn, no, t)); size += len(t)
+    pick.sort()
+    return '\n\n'.join(f'<참고자료 파일="{fn}" 쪽="{no}">\n{t}\n</참고자료>' for fn, no, t in pick)
 
 
 def real_table(project):
