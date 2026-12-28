@@ -267,6 +267,10 @@ def check_output(text, project, case_id=''):
             c = body.count(phrase)
             if c != 1:
                 issues.append((num, f'"{phrase}" {c}회 (정확히 1회여야 함)'))
+        for phrase, mn in (rules.get('원고당_최소횟수') or {}).items():
+            c = body.count(phrase)
+            if c < int(mn):
+                issues.append((num, f'"{phrase}" {c}회 (최소 {mn}회)'))
         for phrase in rules.get('금지문구', []):
             if phrase and phrase in body:
                 issues.append((num, f'금지 문구 "{phrase}" 포함'))
