@@ -3,6 +3,7 @@ import tkinter as tk
 from tkinter import scrolledtext, messagebox, filedialog, ttk
 import os
 import queue
+import json
 import re
 import threading
 import time
@@ -701,6 +702,22 @@ class OneNoteExporterGUI:
             daemon=True).start()
 
 
+    def _reviewer_for_notebook(self, art):
+        """같은 원고라도 넣는 노트북에 따라 감수 변호사 이름을 바꿈 (설정 '노트북별_감수': {"이현권": "이현권 변호사"})
+        노트북 이름에 키가 들어 있으면 '작성·감수 변호사:' 뒤를 그 값으로 바꿈. (자동) 섹션이면 그대로."""
+        pname = (art.get('gen') or {}).get('project')
+        sec = (getattr(self, '_section_map', {}) or {}).get(self.section_var.get())
+        if not pname or not sec:
+            return art
+        p = next((x for x in proj.list_projects() if x.name == pname), None)
+        rule = next((v for k, v in ((p.settings.get('노트북별_감수') or {}) if p else {}).items()
+                     if k and k in sec.notebook), None)
+        if not rule:
+            return art
+        j = re.sub(r'(작성·감수 변호사\s*:\s*)[^"\\\n]+', lambda m: m.group(1) + rule,
+                   json.dumps(art, ensure_ascii=False))
+        return json.loads(j)
+
     def _export_articles(self, arts, prefix, keyword, footer_presets, add_footer, progress_cb=None):
         """글마다 자리표시({사건번호} 등)를 채워서 OneNote에 넣는다."""
         result = {'success': 0, 'fail': 0, 'failed_nums': []}
@@ -710,7 +727,7 @@ class OneNoteExporterGUI:
             meta = art.get('meta') or {}
             if 'real_table' not in art and getattr(self, 'realtable_var', None) is not None:
                 art['real_table'] = bool(self.realtable_var.get())
-            ok = self.onenote.create_page(art, title_prefix=fill_template(prefix, meta),
+            ok = self.onenote.create_page(self._reviewer_for_notebook(art), title_prefix=fill_template(prefix, meta),
                                           footer_presets=footer_presets,
                                           top_keyword=fill_template(keyword, meta))
             if ok:
