@@ -134,6 +134,7 @@ class Project:
             '[매크로 실행 규칙]\n'
             '- 위 지침에서 언급하는 프로젝트 소스 파일은 위 <프로젝트_소스> 블록으로 제공된다. '
             '제공되지 않은 파일은 없는 것으로 보고 지침 본문 기준으로 작성한다.\n'
+            + f'- 오늘 날짜는 {_today()}이다. 기준일·"○○년 ○월 기준" 같은 날짜는 이 날짜의 연·월로 쓴다.\n'
             + length_rule
             + ('- 지침이 말하는 PDF(교재·판례 등)는 통째로 제공되지 않는다. 요청과 관련된 쪽만 사용자 메시지의 '
                '<참고자료> 블록으로 발췌해 준다. 발췌에 없는 내용은 그 PDF에서 확인할 수 없는 것으로 본다.\n'
@@ -196,6 +197,12 @@ def recent_titles(project, limit=150):
         if len(out) >= limit:
             break
     return out[:limit]
+
+
+def _today():
+    import datetime
+    d = datetime.date.today()
+    return f'{d.year}년 {d.month}월 {d.day}일'
 
 
 _topic_lock = threading.Lock()

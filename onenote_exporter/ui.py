@@ -707,11 +707,15 @@ class OneNoteExporterGUI:
         노트북·섹션 이름에 키가 들어 있으면 '작성·감수 변호사:' 뒤를 그 값으로 바꿈. (자동) 섹션이면 그대로."""
         pname = (art.get('gen') or {}).get('project')
         sec = (getattr(self, '_section_map', {}) or {}).get(self.section_var.get())
-        if not pname or not sec:
+        if not sec:
             return art
-        p = next((x for x in proj.list_projects() if x.name == pname), None)
-        rule = next((v for k, v in ((p.settings.get('노트북별_감수') or {}) if p else {}).items()
-                     if k and k in sec.display_name()), None)   # 노트북 또는 섹션 이름
+        projs = proj.list_projects()
+        p = next((x for x in projs if x.name == pname), None)
+        rules = (p.settings.get('노트북별_감수') if p else None) or {}
+        if not rules:   # 이 프로젝트에 규칙이 없으면(설정 안 바꿈·예전 원고) 다른 프로젝트 규칙을 씀
+            for x in projs:
+                rules = {**(x.settings.get('노트북별_감수') or {}), **rules}
+        rule = next((v for k, v in rules.items() if k and k in sec.display_name()), None)   # 노트북 또는 섹션 이름
         if not rule:
             return art
         j = re.sub(r'(작성·감수 변호사\s*:\s*)[^"\\\n]+', lambda m: m.group(1) + rule,
