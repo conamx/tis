@@ -134,6 +134,7 @@ class Project:
             '[매크로 실행 규칙]\n'
             '- 위 지침에서 언급하는 프로젝트 소스 파일은 위 <프로젝트_소스> 블록으로 제공된다. '
             '제공되지 않은 파일은 없는 것으로 보고 지침 본문 기준으로 작성한다.\n'
+            + ''.join(f'- {x}\n' for x in _as_list(self.settings.get('추가지시')))   # 프로젝트별 사용자 지정 규칙
             + f'- 오늘 날짜는 {_today()}이다. 기준일·"○○년 ○월 기준" 같은 날짜는 이 날짜의 연·월로 쓴다.\n'
             + length_rule
             + ('- 지침이 말하는 PDF(교재·판례 등)는 통째로 제공되지 않는다. 요청과 관련된 쪽만 사용자 메시지의 '
@@ -197,6 +198,10 @@ def recent_titles(project, limit=150):
         if len(out) >= limit:
             break
     return out[:limit]
+
+
+def _as_list(v):
+    return [x for x in ([v] if isinstance(v, str) else (v or [])) if str(x).strip()]
 
 
 def _today():
@@ -279,7 +284,10 @@ def check_output(text, project, case_id=''):
             issues.append((num, '사건번호가 원고에 노출됨'))
         mx = int(rules.get('제목_최대글자') or 0)
         if mx:
-            tl = title_length(body.strip().split('\n')[0])
+            t0 = body.strip().split('\n')[0]
+            if rules.get('제목_앞괄호_제외'):   # '[○○변호사] 제목' → 괄호 뺀 제목만 셈
+                t0 = re.sub(r'^\s*\[[^\]]*\]\s*', '', t0)
+            tl = title_length(t0)
             if tl > mx:
                 issues.append((num, f'제목 {tl}자 (결과 괄호 빼고 {mx}자 이하여야 함)'))
         mn = int(rules.get('본문_최소글자') or 0)
