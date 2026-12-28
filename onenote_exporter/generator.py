@@ -150,7 +150,7 @@ def find_codex_cli():
     return p if os.path.exists(p) else None
 
 
-def call_codex(prompt, stop_flag=None, timeout=None, system_file=None, progress=None):
+def call_codex(prompt, stop_flag=None, timeout=None, system_file=None, progress=None, web_search=False):
     """`codex exec` 로 글 쓰기. 지침(system_file)은 프롬프트 앞에 붙여 보냄 (Codex엔 시스템 프롬프트 교체 옵션이 없음)"""
     exe = find_codex_cli()
     if not exe:
@@ -170,10 +170,12 @@ def call_codex(prompt, stop_flag=None, timeout=None, system_file=None, progress=
         cap = (f' 분량은 원고마다 서술문 공백 제외 {mn:,}~{int(mn * 1.45):,}자로 맞추고 그보다 길게 쓰지 마세요.'
                ' 문단 수·문장 수 기준보다 이 글자 수가 우선입니다. 같은 뜻을 돌려 말하지 말고 문장은 짧게 쓰세요.')
     full = (guide + '\n\n---\n\n' if guide else '') + prompt + \
-        '\n\n(파일을 읽거나 명령을 실행하지 말고, 위 지침대로 원고 본문만 답하세요. 출처 링크·URL은 넣지 마세요.' + cap + ')'
+        '\n\n(파일을 읽거나 명령을 실행하지 말고(법령·판례 확인용 웹검색은 가능), 위 지침대로 원고 본문만 답하세요. 출처 링크·URL은 넣지 마세요.' + cap + ')'
     fd, out_file = tempfile.mkstemp(suffix='.txt'); os.close(fd)
     cmd = [exe, 'exec', '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never',
            '-o', out_file, '-']
+    if web_search:   # Codex 설정 덮어쓰기: 실시간 웹검색 (모르는 옛 버전은 무시)
+        cmd[2:2] = ['-c', 'web_search=live']   # 따옴표 없이: .cmd 경유 시 따옴표가 깨질 수 있음(codex는 TOML 실패 시 문자열로 받음)
     model = (CONFIG.get('codex_model') or '').strip()
     if model:
         cmd[2:2] = ['-m', model]
@@ -283,7 +285,7 @@ def call_claude_cli(prompt, stop_flag=None, timeout=None, system_file=None,
     system_file: Claude Code 기본(코딩용) 시스템 프롬프트를 이 파일 내용(지침)으로 교체
     progress(stage, text): 작성 중인 글을 실시간으로 받는 함수 (stage: 'think' / 'write')"""
     if str(account) == '3':
-        return call_codex(prompt, stop_flag, timeout, system_file, progress)
+        return call_codex(prompt, stop_flag, timeout, system_file, progress, web_search)
     import queue
     import threading
     exe = find_claude_cli()
