@@ -1099,9 +1099,15 @@ class ArticleParser:
         path = Path(file_path)
         if not path.exists():
             raise FileNotFoundError(f"파일 없음: {file_path}")
+        ext = path.suffix.lower()
+        if ext == '.pdf':
+            return ArticleParser.parse(_pdf_text(path))
         for enc in ('utf-8-sig', 'utf-8', 'cp949', 'euc-kr'):
             try:
-                return ArticleParser.parse(path.read_text(encoding=enc))
+                text = path.read_text(encoding=enc)
+                if ext in ('.html', '.htm'):
+                    text = _html_text(text)
+                return ArticleParser.parse(text)
             except UnicodeDecodeError:
                 continue
         raise UnicodeDecodeError('인코딩 감지 실패')
@@ -1241,3 +1247,31 @@ class ArticleParser:
     @staticmethod
     def _is_valid(article):
         return bool(article.get('title') or article.get('focus_keyword'))
+
+
+def _html_text(src):
+    """HTML → 본문 글 (소제목은 ## , 굵게는 ** 로)"""
+    import html as _h
+    import lawgood_html
+    p = lawgood_html._P(); p.feed(re.sub(r'(?is)<(script|style|head)\b.*?</\1>', '', src)); p.close(); p._end()
+    out = []
+    for kind, s in p.blocks:
+        s = _h.unescape(re.sub(r'<[^>]+>', '', s.replace('<strong>', '**').replace('</strong>', '**').replace('<br>', '\n')))
+        out.append('' if kind == 'gap' else ('## ' + s if kind == 'h' else s))
+    return re.sub(r'\n{3,}', '\n\n', '\n\n'.join(out)).strip()
+
+
+def _pdf_text(path):
+    """PDF 글자. PDF는 화면 줄마다 끊겨 나오므로 문장이 안 끝난 줄은 다음 줄과 잇는다.
+    shortcut: 줄 끝 글자로만 문단을 추정함, 표·단 나눔 PDF는 어긋날 수 있음"""
+    from pypdf import PdfReader
+    lines = []
+    for page in PdfReader(str(path)).pages:
+        lines += [l.strip() for l in (page.extract_text() or '').splitlines()]
+    out = []
+    for l in lines:
+        if out and out[-1] and l and len(out[-1]) > 25 and not re.search(r'[.?!:다요)\]]$', out[-1]):
+            out[-1] += ' ' + l
+        else:
+            out.append(l)
+    return '\n\n'.join(l for l in out if l)

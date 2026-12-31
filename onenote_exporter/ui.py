@@ -604,7 +604,7 @@ class OneNoteExporterGUI:
     def _open_file(self):
         path = filedialog.askopenfilename(
             title='파일 열기',
-            filetypes=[('텍스트', '*.txt *.md'), ('전체', '*.*')])
+            filetypes=[('글 파일', '*.txt *.md *.html *.htm *.pdf'), ('전체', '*.*')])
         if path:
             self._open_file_path(path)
 
