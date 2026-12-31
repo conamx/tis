@@ -1120,7 +1120,8 @@ class OneNoteExporterGUI:
                     self._clip_seq = seq
                     out = lawgood_html.convert(src) if src else ''
                     if out:
-                        lawgood_html.set_clipboard(out, hwnd=hwnd)
+                        lawgood_html.set_clipboard(out, hwnd=hwnd,
+                                                   text=lawgood_html.convert(src, inline_images=True))
                         self._clip_seq = ctypes.windll.user32.GetClipboardSequenceNumber()
                         self._log('OneNote 복사 → 로앤굿 서식으로 바꿈 (이제 붙여넣기)', 'ok')
             elif not self.lawgood_auto_var.get():

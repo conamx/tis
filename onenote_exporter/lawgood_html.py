@@ -38,8 +38,8 @@ class _P(HTMLParser):
         elif tag == 'div':      # OneNote 개요 상자: 문단을 감싸기만 함
             self._end()
         elif tag == 'img':
-            src = _img_src(a.get('src') or '')
-            if src:
+            src = a.get('src') or ''
+            if src.startswith(('http://', 'https://', 'data:', 'file:')):
                 self._end(); self.blocks.append(('img', src))
         elif tag == 'br' and self.cur:
             self.buf.append('<br>')
@@ -62,11 +62,9 @@ class _P(HTMLParser):
 
 
 def _img_src(src):
-    """OneNote가 복사한 그림은 임시 파일(file:///…clip_image001.png) → 붙여넣을 곳에서도 보이게 data: 로 바꿈"""
-    if src.startswith(('http://', 'https://', 'data:')):
-        return src
+    """OneNote가 복사한 그림(임시 파일 file:///…clip_image001.png) → 소스 코드 창에 붙여도 보이게 data: 로 바꿈"""
     if not src.startswith('file:'):
-        return ''
+        return src
     u = urlparse(src)
     path = url2pathname((('//' + u.netloc) if u.netloc else '') + u.path)
     try:
@@ -78,7 +76,9 @@ def _img_src(src):
     return f'data:{mime};base64,' + base64.b64encode(data).decode()
 
 
-def convert(src):
+def convert(src, inline_images=False):
+    """inline_images=False: 그림 주소는 OneNote가 준 그대로 (편집 화면 붙여넣기는 OneNote 원본처럼 그림이 들어감)
+    True: 그림을 data: 로 넣음 (소스 코드 창에 붙일 글자용)"""
     p = _P(); p.feed(src); p.close(); p._end()
     out, lines = [], []
     def flush():
@@ -92,6 +92,8 @@ def convert(src):
         elif kind == 'p':
             lines.append(s)
         elif kind == 'img':
+            s = _img_src(s) if inline_images else s
+            if not s: continue
             flush(); out.append(f'<p><img src="{html.escape(s)}"></p>')
         else:
             flush()
@@ -143,7 +145,7 @@ def _cf_html(frag):
     return head.format(n, n + len(pre) + len(body) + len(post), n + len(pre), n + len(pre) + len(body)).encode() + pre + body + post
 
 
-def set_clipboard(frag, hwnd=None):
+def set_clipboard(frag, hwnd=None, text=None):
     """편집 화면에 붙이면 서식(HTML)으로, 소스 코드 창에 붙이면 HTML 글자로 들어가게 둘 다 넣는다."""
     import ctypes
     from ctypes import wintypes
@@ -164,7 +166,7 @@ def set_clipboard(frag, hwnd=None):
     try:
         u.EmptyClipboard()
         put(u.RegisterClipboardFormatW('HTML Format'), _cf_html(frag) + b'\0')
-        put(13, (frag + '\0').encode('utf-16-le'))   # CF_UNICODETEXT
+        put(13, ((text or frag) + '\0').encode('utf-16-le'))   # CF_UNICODETEXT
     finally:
         u.CloseClipboard()
 
@@ -177,7 +179,9 @@ if __name__ == '__main__':   # 간단 자체 점검
     assert convert(src) == want, convert(src)
     import os, tempfile
     fp = os.path.join(tempfile.mkdtemp(), 'clip_image001.png'); open(fp, 'wb').write(b'\x89PNG')
-    got = convert(f'<p>글</p><p><img src="{Path(fp).as_uri()}" width=300></p><p>끝</p>')
+    h = f'<p>글</p><p><img src="{Path(fp).as_uri()}" width=300></p><p>끝</p>'
+    assert convert(h) == f'<p>글</p>\n<p><img src="{Path(fp).as_uri()}"></p>\n<p>끝</p>', convert(h)
+    got = convert(h, inline_images=True)
     assert got == '<p>글</p>\n<p><img src="data:image/png;base64,iVBORw=="></p>\n<p>끝</p>', got
     b = _cf_html('<p>한글</p>')
     sf, ef = (int(re.search(rb'%s:(\d+)' % t, b).group(1)) for t in (b'StartFragment', b'EndFragment'))
