@@ -129,8 +129,8 @@ def _table_real(tbl):
 
 
 def _oe_image(img):
-    b64, w, h = img
-    return (f'<one:OE><one:Image format="jpg"><one:Size width="{w}" height="{h}" isSetByUser="true"/>'
+    b64, w, h, fmt = img
+    return (f'<one:OE><one:Image format="{fmt}"><one:Size width="{w}" height="{h}" isSetByUser="true"/>'
             f'<one:Data>{b64}</one:Data></one:Image></one:OE>')
 
 

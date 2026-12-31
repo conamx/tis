@@ -1,12 +1,13 @@
 """원본 이미지를 글마다 조금씩 다르게 '세탁'해서 OneNote 페이지에 넣을 데이터로 만든다.
-가장자리 1~3% 자르기 + 크기·밝기·대비·채도 미세 조정 + 메타데이터 없이 JPEG 재저장 → 파일이 글마다 달라짐."""
+이미지 세탁기 방식: 크기·자르기 그대로, 눈에 안 보이는 변화만 (밝기·대비·채도·선명도 ±1~2%, 채널 틴트 ±0.4%,
+0.2~0.6% 줄였다 원래 크기로, 픽셀 10%만 밝기 ±1) → 높은 화질로 다시 저장. 메타데이터 없음."""
 import base64
 import io
 import os
 import random
 
 EXTS = ('.jpg', '.jpeg', '.png', '.webp', '.bmp', '.gif')
-MAX_W_PT = 480      # OneNote에 놓을 최대 폭(pt)
+MAX_W_PT = 525      # OneNote 표시 폭 상한 = 로앤굿 본문 폭 700px (원본 픽셀은 줄이지 않음)
 
 
 def list_images(folder):
@@ -16,21 +17,43 @@ def list_images(folder):
     return [os.path.join(folder, f) for f in sorted(os.listdir(folder)) if f.lower().endswith(EXTS)]
 
 
+def _noise(im, rnd):
+    """픽셀 약 10%만 밝기 ±1 (세 채널 같이 → 색 점이 안 생김)"""
+    from PIL import Image, ImageChops
+    r = Image.frombytes('L', im.size, os.urandom(im.width * im.height))
+    up = r.point(lambda v: 1 if v < 13 else 0).convert('RGB')          # 약 5% +1
+    dn = r.point(lambda v: 1 if 13 <= v < 26 else 0).convert('RGB')    # 약 5% -1
+    return ImageChops.subtract(ImageChops.add(im, up), dn)
+
+
 def wash(path, rnd=random):
-    """→ (base64 JPEG, 폭pt, 높이pt)"""
-    from PIL import Image, ImageEnhance
-    im = Image.open(path).convert('RGB')
+    """→ (base64, 폭pt, 높이pt, 형식 'png'|'jpg')"""
+    from PIL import Image, ImageEnhance, ImageOps
+    with Image.open(path) as raw:
+        im = ImageOps.exif_transpose(raw)
+        if im.mode in ('RGBA', 'LA', 'PA') or (im.mode == 'P' and 'transparency' in im.info):
+            bg = Image.new('RGB', im.size, 'white')       # 투명 부분은 흰 바탕
+            bg.paste(im.convert('RGBA'), mask=im.convert('RGBA').split()[3]); im = bg
+        else:
+            im = im.convert('RGB')
     w, h = im.size
-    l, t, r, b = (int(n * rnd.uniform(0.01, 0.03)) for n in (w, h, w, h))
-    im = im.crop((l, t, w - r, h - b))
-    s = rnd.uniform(0.93, 1.0)
-    im = im.resize((max(1, int(im.width * s)), max(1, int(im.height * s))), Image.LANCZOS)
-    for E in (ImageEnhance.Brightness, ImageEnhance.Contrast, ImageEnhance.Color):
-        im = E(im).enhance(rnd.uniform(0.97, 1.03))
+    im = ImageEnhance.Brightness(im).enhance(1 + rnd.uniform(-0.012, 0.012))
+    c = 1 + rnd.uniform(-0.012, 0.012)                    # 대비: 기준 128 고정
+    im = im.point([max(0, min(255, int(128 + (v - 128) * c + 0.5))) for v in range(256)] * 3)
+    im = ImageEnhance.Color(im).enhance(1 + rnd.uniform(-0.015, 0.015))
+    im = ImageEnhance.Sharpness(im).enhance(1 + rnd.uniform(-0.02, 0.02))
+    tint = [1 + rnd.uniform(-0.004, 0.004) for _ in range(3)]
+    im = im.point([max(0, min(255, int(v * t + 0.5))) for t in tint for v in range(256)])
+    s = rnd.uniform(0.994, 0.998)
+    im = im.resize((max(4, int(w * s)), max(4, int(h * s))), Image.LANCZOS).resize((w, h), Image.LANCZOS)
+    im = _noise(im, rnd)
     buf = io.BytesIO()
-    im.save(buf, 'JPEG', quality=rnd.randint(88, 94))   # exif 안 넘김 → 메타데이터 없음
-    k = min(1.0, MAX_W_PT / im.width)
-    return base64.b64encode(buf.getvalue()).decode(), round(im.width * k, 1), round(im.height * k, 1)
+    if path.lower().endswith('.png'):                     # 글자 많은 그래픽은 PNG 그대로 (번짐 없음)
+        im.save(buf, 'PNG'); fmt = 'png'
+    else:
+        im.save(buf, 'JPEG', quality=rnd.randint(92, 97), subsampling=0); fmt = 'jpg'
+    k = min(1.0, MAX_W_PT / (w * 0.75))                   # px → pt
+    return base64.b64encode(buf.getvalue()).decode(), round(w * 0.75 * k, 1), round(h * 0.75 * k, 1), fmt
 
 
 def wash_folder(folder):
@@ -43,11 +66,17 @@ def wash_folder(folder):
     return out
 
 
-if __name__ == '__main__':   # 자체 점검: 같은 원본도 매번 다른 파일
+if __name__ == '__main__':   # 자체 점검: 크기 그대로, 매번 다른 파일, 눈에 안 보일 만큼만 바뀜
     import tempfile
-    from PIL import Image
+    from PIL import Image, ImageChops, ImageStat
     d = tempfile.mkdtemp()
-    Image.new('RGB', (900, 600), (30, 90, 160)).save(os.path.join(d, '1.png'))
-    a, b = wash_folder(d) * 1, wash_folder(d)
-    assert a[0][0] != b[0][0] and a[0][1] <= MAX_W_PT and base64.b64decode(a[0][0])[:2] == b'\xff\xd8'
-    print('ok')
+    src = Image.radial_gradient('L').resize((900, 600)).convert('RGB')
+    src.save(os.path.join(d, '1.jpg'), quality=97); src.save(os.path.join(d, '2.png'))
+    a, b = wash_folder(d), wash_folder(d)
+    assert a[0][0] != b[0][0] and a[1][0] != b[1][0]
+    for (b64, wpt, hpt, fmt), name in zip(a, ('1.jpg', '2.png')):
+        out = Image.open(io.BytesIO(base64.b64decode(b64))).convert('RGB')
+        diff = ImageStat.Stat(ImageChops.difference(out, src)).mean
+        assert out.size == (900, 600) and max(diff) < 4, (name, diff)
+        assert wpt == MAX_W_PT and fmt == ('png' if name.endswith('png') else 'jpg')
+    print('ok', [round(x, 2) for x in diff])
