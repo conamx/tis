@@ -304,6 +304,11 @@ class OneNoteExporterGUI:
                  ).grid(row=2, column=4, columnspan=2, padx=(0,3), pady=(0,8), ipady=4, sticky='w')
         tk.Button(cfg, text='선택', command=self._pick_img_dir, font=(F, 8), relief=tk.FLAT,
                   bg=C['light'], fg=C['text'], cursor='hand2').grid(row=2, column=6, pady=(0,8), sticky='w')
+        tk.Checkbutton(cfg, text='OneNote 복사 → 로앤굿 서식', variable=self.lawgood_auto_var,
+                       command=lambda: (CONFIG.__setitem__('lawgood_auto', bool(self.lawgood_auto_var.get())),
+                                        app_config.save_config()),
+                       font=(F, 9), bg=C['white'], activebackground=C['white'], selectcolor=C['white']
+                       ).grid(row=2, column=7, pady=(0, 8), padx=(10, 0), sticky='w')
         def _save_img_dir(*_):
             CONFIG['image_dir'] = self.image_dir_var.get().strip(); app_config.save_config()
         self.image_dir_var.trace_add('write', _save_img_dir)
@@ -1157,8 +1162,8 @@ class OneNoteExporterGUI:
                     self._clip_seq = seq
                     out = lawgood_html.convert(src) if src else ''
                     if out:
-                        lawgood_html.set_clipboard(out, hwnd=hwnd,
-                                                   text=lawgood_html.convert(src, inline_images=True))
+                        # 일반 글자는 태그 없이 → 아이디 칸·엑셀·메모장에 붙여도 <p>가 안 붙음
+                        lawgood_html.set_clipboard(out, hwnd=hwnd, text=lawgood_html.plain(out))
                         self._clip_seq = ctypes.windll.user32.GetClipboardSequenceNumber()
                         self._log('OneNote 복사 → 로앤굿 서식으로 바꿈 (이제 붙여넣기)', 'ok')
             elif not self.lawgood_auto_var.get():

@@ -137,6 +137,14 @@ def clipboard_html(only_onenote=False, hwnd=None):
 
 
 
+def plain(frag):
+    """변환한 HTML → 메모장·엑셀·입력칸에 붙을 일반 글자 (태그 없이)"""
+    t = re.sub(r'<br\s*/?>', '\n', frag)
+    t = re.sub(r'</(p|h[1-6])>\s*', '\n', t)
+    t = html.unescape(re.sub(r'<[^>]+>', '', t)).replace('\xa0', '')
+    return re.sub(r'\n{3,}', '\n\n', t).strip()
+
+
 def _cf_html(frag):
     """Windows 'HTML Format' 바이트 (머리말의 위치값은 UTF-8 바이트 기준)"""
     head = 'Version:0.9\r\nStartHTML:{:010d}\r\nEndHTML:{:010d}\r\nStartFragment:{:010d}\r\nEndFragment:{:010d}\r\n'
@@ -189,4 +197,6 @@ if __name__ == '__main__':   # 간단 자체 점검
     b = _cf_html('<p>한글</p>')
     sf, ef = (int(re.search(rb'%s:(\d+)' % t, b).group(1)) for t in (b'StartFragment', b'EndFragment'))
     assert b[sf:ef] == '<p>한글</p>'.encode('utf-8') and b.endswith(b'</html>')
+    assert plain('<h2>제목</h2>\n<p>a<br>b &amp; c</p>\n<p>&nbsp;</p>\n<p>끝</p>') == '제목\na\nb & c\n\n끝', plain('<h2>제목</h2>\n<p>a<br>b &amp; c</p>\n<p>&nbsp;</p>\n<p>끝</p>')
+    assert plain('<p>ms2law@naver.com</p>') == 'ms2law@naver.com'
     print('ok')
