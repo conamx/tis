@@ -1,5 +1,5 @@
 """OneNote에서 복사한 페이지(클립보드 HTML) → 로앤굿 편집기 HTML 소스.
-소제목은 <h2> + 노란 형광펜, 붙어 있는 줄은 <br>로 한 문단, 글꼴·크기 지정과 빈 줄은 뺀다."""
+소제목은 <h2>(색 없음), 붙어 있는 줄은 <br>로 한 문단, 글꼴·크기 지정과 빈 줄은 뺀다."""
 import base64
 import html
 import mimetypes
@@ -8,7 +8,6 @@ from urllib.parse import urlparse
 from urllib.request import url2pathname
 from html.parser import HTMLParser
 
-HILITE = '#f1c40f'
 
 
 class _P(HTMLParser):
@@ -85,12 +84,12 @@ def convert(src, inline_images=False):
         if lines: out.append('<p>' + '<br>'.join(lines) + '</p>')
         lines.clear()
     for kind, s in p.blocks:
-        if kind == 'h3' or (kind == 'h' and re.match(r'Q[.\s]', s)):   # Q. 질문 소제목은 h3 (형광펜 없음)
+        if kind == 'h3' or (kind == 'h' and re.match(r'Q[.\s]', s)):   # Q. 질문 소제목은 h3
             flush(); out.append(f'<h3>{s}</h3>')
         elif kind == 'h':
             flush()
             if out: out.append('<p>&nbsp;</p>')   # 소제목 앞 빈 줄(첫 소제목 제외)
-            out.append(f'<h2><span style="background-color: {HILITE};">{s}</span></h2>')
+            out.append(f'<h2>{s}</h2>')
         elif kind == 'p':
             lines.append(s)
         elif kind == 'img':
@@ -138,38 +137,6 @@ def clipboard_html(only_onenote=False, hwnd=None):
 
 
 
-def clipboard_text(hwnd=None):
-    """클립보드의 일반 글자 (없으면 ''). 사용 중이면 OSError"""
-    import ctypes
-    from ctypes import wintypes
-    u, k = ctypes.windll.user32, ctypes.windll.kernel32
-    u.GetClipboardData.restype = wintypes.HANDLE
-    k.GlobalLock.restype = ctypes.c_void_p
-    k.GlobalLock.argtypes = k.GlobalUnlock.argtypes = [wintypes.HANDLE]
-    u.OpenClipboard.argtypes = [wintypes.HWND]
-    if not u.OpenClipboard(hwnd):
-        raise OSError('클립보드 사용 중')
-    try:
-        h = u.GetClipboardData(13)
-        if not h:
-            return ''
-        try:
-            return ctypes.wstring_at(k.GlobalLock(h))
-        finally:
-            k.GlobalUnlock(h)
-    finally:
-        u.CloseClipboard()
-
-
-def add_hilite(src):
-    """로앤굿 소스 코드 창에서 복사한 HTML: 형광펜 없는 <h2>에 노란 형광펜을 씌움. 바꿀 게 없으면 ''"""
-    if '<h2' not in src or HILITE in src:
-        return ''
-    out = re.sub(r'<h2>(?!<span)(.*?)</h2>', lambda m: f'<h2><span style="background-color: {HILITE};">{m.group(1)}</span></h2>',
-                 src, flags=re.S)
-    return out if out != src else ''
-
-
 def _cf_html(frag):
     """Windows 'HTML Format' 바이트 (머리말의 위치값은 UTF-8 바이트 기준)"""
     head = 'Version:0.9\r\nStartHTML:{:010d}\r\nEndHTML:{:010d}\r\nStartFragment:{:010d}\r\nEndFragment:{:010d}\r\n'
@@ -179,7 +146,7 @@ def _cf_html(frag):
     return head.format(n, n + len(pre) + len(body) + len(post), n + len(pre), n + len(pre) + len(body)).encode() + pre + body + post
 
 
-def set_clipboard(frag, hwnd=None, text=None, text_only=False):
+def set_clipboard(frag, hwnd=None, text=None):
     """편집 화면에 붙이면 서식(HTML)으로, 소스 코드 창에 붙이면 HTML 글자로 들어가게 둘 다 넣는다."""
     import ctypes
     from ctypes import wintypes
@@ -199,8 +166,7 @@ def set_clipboard(frag, hwnd=None, text=None, text_only=False):
         raise OSError('클립보드를 열 수 없습니다')
     try:
         u.EmptyClipboard()
-        if not text_only:
-            put(u.RegisterClipboardFormatW('HTML Format'), _cf_html(frag) + b'\0')
+        put(u.RegisterClipboardFormatW('HTML Format'), _cf_html(frag) + b'\0')
         put(13, ((text or frag) + '\0').encode('utf-16-le'))   # CF_UNICODETEXT
     finally:
         u.CloseClipboard()
@@ -209,11 +175,11 @@ if __name__ == '__main__':   # 간단 자체 점검
     from pathlib import Path
     src = ("<div><h2>첫</h2><p style=\"font-size:11pt\">&nbsp;</p><h3 style='font-size:14pt'><span style='font-weight:bold'>Q. 질문?</span></h3>"
            "<p>&bull; 하나</p><p>&bull; 둘</p><p>&nbsp;</p><p>본문 <span style='font-weight: bold'>굵게</span> &amp; 끝</p></div>")
-    want = ('<h2><span style="background-color: #f1c40f;">첫</span></h2>\n<h3>Q. 질문?</h3>\n'
+    want = ('<h2>첫</h2>\n<h3>Q. 질문?</h3>\n'
             '<p>• 하나<br>• 둘</p>\n<p>본문 <strong>굵게</strong> &amp; 끝</p>')
     assert convert(src) == want, convert(src)
     assert convert('<p>a</p><h3>소제목</h3><h2>큰 제목</h2>') == \
-        '<p>a</p>\n<h3>소제목</h3>\n<p>&nbsp;</p>\n<h2><span style="background-color: #f1c40f;">큰 제목</span></h2>'
+        '<p>a</p>\n<h3>소제목</h3>\n<p>&nbsp;</p>\n<h2>큰 제목</h2>'
     import os, tempfile
     fp = os.path.join(tempfile.mkdtemp(), 'clip_image001.png'); open(fp, 'wb').write(b'\x89PNG')
     h = f'<p>글</p><p><img src="{Path(fp).as_uri()}" width=300></p><p>끝</p>'
@@ -223,7 +189,4 @@ if __name__ == '__main__':   # 간단 자체 점검
     b = _cf_html('<p>한글</p>')
     sf, ef = (int(re.search(rb'%s:(\d+)' % t, b).group(1)) for t in (b'StartFragment', b'EndFragment'))
     assert b[sf:ef] == '<p>한글</p>'.encode('utf-8') and b.endswith(b'</html>')
-    assert add_hilite('<p>a</p>\n<h2>제목</h2>\n<h3>Q. x</h3>') == \
-        '<p>a</p>\n<h2><span style="background-color: #f1c40f;">제목</span></h2>\n<h3>Q. x</h3>'
-    assert add_hilite(add_hilite('<h2>a</h2>')) == '' and add_hilite('<p>a</p>') == ''
     print('ok')
