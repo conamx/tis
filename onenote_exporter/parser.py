@@ -1256,8 +1256,10 @@ def _html_text(src):
     p = lawgood_html._P(); p.feed(re.sub(r'(?is)<(script|style|head)\b.*?</\1>', '', src)); p.close(); p._end()
     out = []
     for kind, s in p.blocks:
+        if kind == 'img':
+            continue
         s = _h.unescape(re.sub(r'<[^>]+>', '', s.replace('<strong>', '**').replace('</strong>', '**').replace('<br>', '\n')))
-        out.append('' if kind == 'gap' else ('## ' + s if kind == 'h' else s))
+        out.append('' if kind == 'gap' else ('## ' + s if kind == 'h' else '### ' + s if kind == 'h3' else s))
     return re.sub(r'\n{3,}', '\n\n', '\n\n'.join(out)).strip()
 
 

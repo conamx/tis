@@ -302,10 +302,7 @@ class OneNoteExporterGUI:
         tk.Entry(cfg, textvariable=self.image_dir_var, font=(F, 9), width=22, relief=tk.FLAT,
                  bg=C['bg'], insertbackground=C['text']
                  ).grid(row=2, column=4, columnspan=2, padx=(0,3), pady=(0,8), ipady=4, sticky='w')
-        def _pick_img_dir():
-            d = filedialog.askdirectory(title='넣을 원본 이미지 폴더 (파일 이름순으로 위→아래)')
-            if d: self.image_dir_var.set(d)
-        tk.Button(cfg, text='선택', command=_pick_img_dir, font=(F, 8), relief=tk.FLAT,
+        tk.Button(cfg, text='선택', command=self._pick_img_dir, font=(F, 8), relief=tk.FLAT,
                   bg=C['light'], fg=C['text'], cursor='hand2').grid(row=2, column=6, pady=(0,8), sticky='w')
         def _save_img_dir(*_):
             CONFIG['image_dir'] = self.image_dir_var.get().strip(); app_config.save_config()
@@ -845,6 +842,38 @@ class OneNoteExporterGUI:
                            ).pack(side=tk.LEFT, padx=(0, 1))
         return f
 
+    def _pick_img_dir(self):
+        d = filedialog.askdirectory(title='넣을 원본 이미지 폴더 (파일 이름순으로 위→아래)',
+                                    parent=self.ai_win if self.ai_win and self.ai_win.winfo_exists() else self.root)
+        if d: self.image_dir_var.set(d)
+
+    def _accounts(self):
+        """선택한 계정 번호 목록. account_var는 '1,2' 형식 (예전 'both' = 전부)"""
+        v = self.account_var.get()
+        return [1, 2, 3] if v == 'both' else [int(x) for x in v.split(',') if x in ('1', '2', '3')]
+
+    def _acc_toggles(self, parent):
+        """계정 1 / 계정 2 / ChatGPT — 누르는 대로 켜고 끔 (여러 개면 동시에 나눠 돌림)"""
+        f = tk.Frame(parent, bg=C['light'], padx=1, pady=1)
+        bvs = {n: tk.BooleanVar() for n in (1, 2, 3)}
+        def from_var(*_):
+            on = self._accounts() or [1]
+            for n, bv in bvs.items(): bv.set(n in on)
+        def to_var(n):
+            on = [k for k, bv in bvs.items() if bv.get()]
+            if not on:          # 하나는 남김
+                bvs[n].set(True); on = [n]
+            self.account_var.set(','.join(map(str, on)))
+        for n, text in ((1, '계정 1'), (2, '계정 2'), (3, 'ChatGPT')):
+            tk.Checkbutton(f, text=text, variable=bvs[n], command=lambda n=n: to_var(n),
+                           indicatoron=0, font=(F, 9), bg=C['white'], fg=C['subtext'],
+                           selectcolor='#dbeafe', activebackground=C['bg'], relief=tk.FLAT,
+                           bd=0, offrelief=tk.FLAT, padx=14, pady=4, cursor='hand2'
+                           ).pack(side=tk.LEFT, padx=(0, 1))
+        self.account_var.trace_add('write', from_var)
+        from_var()
+        return f
+
     def _open_ai_window(self):
         if self.ai_win and self.ai_win.winfo_exists():
             self.ai_win.deiconify(); self.ai_win.lift(); return
@@ -892,9 +921,7 @@ class OneNoteExporterGUI:
         label(2, '계정')
         acc = CONFIG.get('account') or 1
         self.account_var = tk.StringVar(value=str(acc))
-        self._segment(body, self.account_var, [('1', '계정 1'), ('2', '계정 2'), ('3', 'ChatGPT'),
-                                               ('both', '전체 동시')]
-                      ).grid(row=2, column=1, sticky='w', pady=3)
+        self._acc_toggles(body).grid(row=2, column=1, sticky='w', pady=3)
         st = tk.Frame(body, bg=C['white'])
         st.grid(row=3, column=1, columnspan=2, sticky='w', pady=(2, 0))
         self.acc_status = {}
@@ -943,6 +970,16 @@ class OneNoteExporterGUI:
             tk.Checkbutton(pf, text=name, variable=var, font=(F, 9), bg=C['white'],
                            fg=C['text'], activebackground=C['white'], selectcolor=C['white']
                            ).grid(row=i // 4, column=i % 4, sticky='w', padx=(0, 10))
+        tk.Label(ob, text='이미지', font=(F, 9), bg=C['white'], fg=C['subtext'], width=7,
+                 anchor='w').grid(row=3, column=0, sticky='w', pady=(6, 0))
+        imf = tk.Frame(ob, bg=C['white'])
+        imf.grid(row=3, column=1, columnspan=4, sticky='w', pady=(6, 0))
+        tk.Entry(imf, textvariable=self.image_dir_var, font=(F, 9), width=40, relief=tk.FLAT,
+                 bg=C['bg'], insertbackground=C['text']).pack(side=tk.LEFT, ipady=4)
+        tk.Button(imf, text='폴더 선택', command=self._pick_img_dir, font=(F, 8), relief=tk.FLAT,
+                  bg=C['light'], fg=C['text'], cursor='hand2').pack(side=tk.LEFT, padx=6)
+        tk.Label(imf, text='넣을 때 글마다 세탁 · 비우면 사진 없음', font=(F, 8), bg=C['white'],
+                 fg=C['subtext']).pack(side=tk.LEFT)
 
         # ── 실행 ──
         run = tk.Frame(win, bg=C['bg'])
@@ -1595,15 +1632,14 @@ class OneNoteExporterGUI:
                  else '사건자료(또는 주제)를 입력하세요.')
             return False
 
-        acc = self.account_var.get()
-        if acc == 'both':   # 전체 동시: 계정 1·2 + ChatGPT(설치돼 있으면 항상 같이 시도)
-            accounts = [1, 2] + ([3] if generator.find_codex_cli() else [])
-        else:
-            accounts = [int(acc)]
-        # 전체 동시에서 ChatGPT 로그인이 안 돼 있어도 Claude는 시작 (ChatGPT는 작업 중에 계속 다시 시도)
+        accounts = self._accounts() or [1]
+        multi = len(accounts) > 1
+        if multi and 3 in accounts and not generator.find_codex_cli():
+            accounts.remove(3)   # 여러 계정일 때 ChatGPT가 설치 안 돼 있으면 Claude만
+        # 여러 계정 동시에서 ChatGPT 로그인이 안 돼 있어도 Claude는 시작 (ChatGPT는 작업 중에 계속 다시 시도)
         if jobs == [('자동', '', None)]:   # 사례 없이: 정한 묶음 수만큼 (요청문은 시작할 때 만듦 → 앞 묶음 제목도 피함)
             jobs = [(f'자동 묶음 {k}', '', None) for k in range(1, self._batch_n() + 1)]
-        bad = [n for n in accounts if not (acc == 'both' and n == 3) and not generator.check_login(n)[0]]
+        bad = [n for n in accounts if not (multi and n == 3) and not generator.check_login(n)[0]]
         if bad:
             warn('로그인 필요', ', '.join('ChatGPT' if n == 3 else f'계정 {n}' for n in bad) +
                  ' 로그인이 필요합니다. [로그인] 버튼으로 로그인한 뒤 다시 시도하세요.')
@@ -3359,8 +3395,7 @@ class OneNoteExporterGUI:
             proj.save_settings(p, {'검사': rules})
 
         def auto_rules(p, then_open=False):
-            acc = self.account_var.get()
-            acc = 1 if acc == 'both' else int(acc)
+            acc = next((n for n in self._accounts() if n != 3), (self._accounts() or [1])[0])
             if rv.get('status') and rv['status'].winfo_exists():
                 rv['status'].config(text='지침 읽는 중… (1분 정도)', fg=C['subtext'])
             self._ai_log_msg(f'{p.name}: 지침에서 검사 규칙 만드는 중…', 'inf')

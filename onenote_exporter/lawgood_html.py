@@ -24,7 +24,7 @@ class _P(HTMLParser):
             return
         s = ''.join(self.buf).replace('\xa0', ' ')
         s = re.sub(r'<strong>(\s*)</strong>', r'\1', s).strip()
-        if self.cur == 'h':
+        if self.cur in ('h', 'h3'):
             s = re.sub(r'</?strong>', '', s).strip()
         self.blocks.append((self.cur, s) if s else ('gap', ''))
         self.cur, self.buf = None, []
@@ -32,7 +32,7 @@ class _P(HTMLParser):
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         if re.fullmatch(r'h[1-6]', tag):
-            self._end(); self.cur = 'h'
+            self._end(); self.cur = 'h' if tag in ('h1', 'h2') else 'h3'
         elif tag in ('p', 'li'):
             self._end(); self.cur = 'p'
         elif tag == 'div':      # OneNote 개요 상자: 문단을 감싸기만 함
@@ -85,7 +85,9 @@ def convert(src, inline_images=False):
         if lines: out.append('<p>' + '<br>'.join(lines) + '</p>')
         lines.clear()
     for kind, s in p.blocks:
-        if kind == 'h':
+        if kind == 'h3' or (kind == 'h' and re.match(r'Q[.\s]', s)):   # Q. 질문 소제목은 h3 (형광펜 없음)
+            flush(); out.append(f'<h3>{s}</h3>')
+        elif kind == 'h':
             flush()
             if out: out.append('<p>&nbsp;</p>')   # 소제목 앞 빈 줄(첫 소제목 제외)
             out.append(f'<h2><span style="background-color: {HILITE};">{s}</span></h2>')
@@ -174,9 +176,11 @@ if __name__ == '__main__':   # 간단 자체 점검
     from pathlib import Path
     src = ("<div><h2>첫</h2><p style=\"font-size:11pt\">&nbsp;</p><h3 style='font-size:14pt'><span style='font-weight:bold'>Q. 질문?</span></h3>"
            "<p>&bull; 하나</p><p>&bull; 둘</p><p>&nbsp;</p><p>본문 <span style='font-weight: bold'>굵게</span> &amp; 끝</p></div>")
-    want = ('<h2><span style="background-color: #f1c40f;">첫</span></h2>\n<p>&nbsp;</p>\n<h2><span style="background-color: #f1c40f;">Q. 질문?</span></h2>\n'
+    want = ('<h2><span style="background-color: #f1c40f;">첫</span></h2>\n<h3>Q. 질문?</h3>\n'
             '<p>• 하나<br>• 둘</p>\n<p>본문 <strong>굵게</strong> &amp; 끝</p>')
     assert convert(src) == want, convert(src)
+    assert convert('<p>a</p><h3>소제목</h3><h2>큰 제목</h2>') == \
+        '<p>a</p>\n<h3>소제목</h3>\n<p>&nbsp;</p>\n<h2><span style="background-color: #f1c40f;">큰 제목</span></h2>'
     import os, tempfile
     fp = os.path.join(tempfile.mkdtemp(), 'clip_image001.png'); open(fp, 'wb').write(b'\x89PNG')
     h = f'<p>글</p><p><img src="{Path(fp).as_uri()}" width=300></p><p>끝</p>'
