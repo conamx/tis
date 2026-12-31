@@ -1161,6 +1161,15 @@ class OneNoteExporterGUI:
                                                    text=lawgood_html.convert(src, inline_images=True))
                         self._clip_seq = ctypes.windll.user32.GetClipboardSequenceNumber()
                         self._log('OneNote 복사 → 로앤굿 서식으로 바꿈 (이제 붙여넣기)', 'ok')
+                    else:   # 로앤굿 소스 코드 창에서 복사한 HTML → 소제목 형광펜 다시 씌움
+                        try:
+                            hl = lawgood_html.add_hilite(lawgood_html.clipboard_text(hwnd))
+                        except OSError:
+                            hl = ''
+                        if hl:
+                            lawgood_html.set_clipboard(hl, hwnd=hwnd, text_only=True)
+                            self._clip_seq = ctypes.windll.user32.GetClipboardSequenceNumber()
+                            self._log('소스 코드 복사 → 소제목 형광펜 넣음 (소스 코드 창에 다시 붙여넣기)', 'ok')
             elif not self.lawgood_auto_var.get():
                 self._clip_seq = seq
         except Exception as e:

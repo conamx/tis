@@ -138,6 +138,38 @@ def clipboard_html(only_onenote=False, hwnd=None):
 
 
 
+def clipboard_text(hwnd=None):
+    """클립보드의 일반 글자 (없으면 ''). 사용 중이면 OSError"""
+    import ctypes
+    from ctypes import wintypes
+    u, k = ctypes.windll.user32, ctypes.windll.kernel32
+    u.GetClipboardData.restype = wintypes.HANDLE
+    k.GlobalLock.restype = ctypes.c_void_p
+    k.GlobalLock.argtypes = k.GlobalUnlock.argtypes = [wintypes.HANDLE]
+    u.OpenClipboard.argtypes = [wintypes.HWND]
+    if not u.OpenClipboard(hwnd):
+        raise OSError('클립보드 사용 중')
+    try:
+        h = u.GetClipboardData(13)
+        if not h:
+            return ''
+        try:
+            return ctypes.wstring_at(k.GlobalLock(h))
+        finally:
+            k.GlobalUnlock(h)
+    finally:
+        u.CloseClipboard()
+
+
+def add_hilite(src):
+    """로앤굿 소스 코드 창에서 복사한 HTML: 형광펜 없는 <h2>에 노란 형광펜을 씌움. 바꿀 게 없으면 ''"""
+    if '<h2' not in src or HILITE in src:
+        return ''
+    out = re.sub(r'<h2>(?!<span)(.*?)</h2>', lambda m: f'<h2><span style="background-color: {HILITE};">{m.group(1)}</span></h2>',
+                 src, flags=re.S)
+    return out if out != src else ''
+
+
 def _cf_html(frag):
     """Windows 'HTML Format' 바이트 (머리말의 위치값은 UTF-8 바이트 기준)"""
     head = 'Version:0.9\r\nStartHTML:{:010d}\r\nEndHTML:{:010d}\r\nStartFragment:{:010d}\r\nEndFragment:{:010d}\r\n'
@@ -147,7 +179,7 @@ def _cf_html(frag):
     return head.format(n, n + len(pre) + len(body) + len(post), n + len(pre), n + len(pre) + len(body)).encode() + pre + body + post
 
 
-def set_clipboard(frag, hwnd=None, text=None):
+def set_clipboard(frag, hwnd=None, text=None, text_only=False):
     """편집 화면에 붙이면 서식(HTML)으로, 소스 코드 창에 붙이면 HTML 글자로 들어가게 둘 다 넣는다."""
     import ctypes
     from ctypes import wintypes
@@ -167,7 +199,8 @@ def set_clipboard(frag, hwnd=None, text=None):
         raise OSError('클립보드를 열 수 없습니다')
     try:
         u.EmptyClipboard()
-        put(u.RegisterClipboardFormatW('HTML Format'), _cf_html(frag) + b'\0')
+        if not text_only:
+            put(u.RegisterClipboardFormatW('HTML Format'), _cf_html(frag) + b'\0')
         put(13, ((text or frag) + '\0').encode('utf-16-le'))   # CF_UNICODETEXT
     finally:
         u.CloseClipboard()
@@ -190,4 +223,7 @@ if __name__ == '__main__':   # 간단 자체 점검
     b = _cf_html('<p>한글</p>')
     sf, ef = (int(re.search(rb'%s:(\d+)' % t, b).group(1)) for t in (b'StartFragment', b'EndFragment'))
     assert b[sf:ef] == '<p>한글</p>'.encode('utf-8') and b.endswith(b'</html>')
+    assert add_hilite('<p>a</p>\n<h2>제목</h2>\n<h3>Q. x</h3>') == \
+        '<p>a</p>\n<h2><span style="background-color: #f1c40f;">제목</span></h2>\n<h3>Q. x</h3>'
+    assert add_hilite(add_hilite('<h2>a</h2>')) == '' and add_hilite('<p>a</p>') == ''
     print('ok')
