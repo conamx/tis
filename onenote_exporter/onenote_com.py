@@ -1,5 +1,5 @@
 # onenote_com.py
-import os, re, shutil, subprocess, tempfile, xml.etree.ElementTree as ET
+import html, os, re, shutil, subprocess, tempfile, xml.etree.ElementTree as ET
 from pathlib import Path
 
 _DEFAULT_TIMEOUT = 300
@@ -316,6 +316,12 @@ def parse_page_rows(data):
                 break                            # 사건번호 줄까지 왔는데 없으면 링크 없음
         if not link and '로톡 링크' in head:
             link = _find_link(head)
+        if not link:   # 링크를 따로 붙여넣어 본문 앞 몇 줄 밖(다른 개요 상자 등)에 있을 때: 로앤굿·로톡 글 주소만 한 줄로 있는 것
+            for seg in (r.get('links') or '').split('\x1e'):
+                u = _find_link(seg)
+                if re.search(r'lawandgood\.com/posts/|lawtalk\.co\.kr/', u) and \
+                        re.sub(r'<[^>]+>|\s', '', html.unescape(seg)) == u.replace(' ', ''):
+                    link = u; break
         rows.append({'id': r.get('id', ''), 'title': (r.get('title') or '').strip(),
                      'time': r.get('time') or '',
                      'case_no': cm.group(1).replace(' ', '') if cm else '',
