@@ -26,6 +26,33 @@ def _noise(im, rnd):
     return ImageChops.subtract(ImageChops.add(im, up), dn)
 
 
+def _shift(im, rnd):
+    """무늬 없는 가장자리(단색 배경)에만 그 색으로 1.5~2.5% 여백을 붙였다가 원래 크기로 → 내용이 살짝 작아지고 옮겨짐.
+    눈에는 안 보이지만 '비슷한 이미지' 지문(dHash)이 256칸 중 40칸 넘게 바뀜. 사진처럼 가장자리에 무늬가 있으면 건너뜀"""
+    from PIL import ImageOps, ImageStat
+    w, h = im.size
+    k = max(2, int(min(w, h) * 0.03))
+    edges = {'l': (0, 0, k, h), 't': (0, 0, w, k), 'r': (w - k, 0, w, h), 'b': (0, h - k, w, h)}
+    flat = {}
+    for side, box in edges.items():
+        st = ImageStat.Stat(im.crop(box))
+        if max(st.stddev) < 6:
+            flat[side] = tuple(int(v) for v in st.mean)
+    if not flat:
+        return im
+    pad = {'l': 0, 't': 0, 'r': 0, 'b': 0}
+    for side in rnd.sample(sorted(flat), min(2, len(flat))):
+        pad[side] = int((w if side in 'lr' else h) * rnd.uniform(0.015, 0.025))
+    side0 = next(sd for sd in pad if pad[sd])
+    out = ImageOps.expand(im, border=(pad['l'], pad['t'], pad['r'], pad['b']), fill=flat[side0])
+    for side, box in edges.items():   # 붙인 여백을 각 변 원래 색으로
+        if pad[side] and flat[side] != flat[side0]:
+            W, H = out.size
+            out.paste(flat[side], {'l': (0, 0, pad['l'], H), 't': (0, 0, W, pad['t']),
+                                   'r': (W - pad['r'], 0, W, H), 'b': (0, H - pad['b'], W, H)}[side])
+    return out.resize((w, h), __import__('PIL.Image', fromlist=['Image']).LANCZOS)
+
+
 def wash(path, rnd=random):
     """→ (base64, 폭pt, 높이pt, 형식 'png'|'jpg')"""
     from PIL import Image, ImageEnhance, ImageOps
@@ -37,6 +64,7 @@ def wash(path, rnd=random):
         else:
             im = im.convert('RGB')
     w, h = im.size
+    im = _shift(im, rnd)
     im = ImageEnhance.Brightness(im).enhance(1 + rnd.uniform(-0.012, 0.012))
     c = 1 + rnd.uniform(-0.012, 0.012)                    # 대비: 기준 128 고정
     im = im.point([max(0, min(255, int(128 + (v - 128) * c + 0.5))) for v in range(256)] * 3)
@@ -79,4 +107,7 @@ if __name__ == '__main__':   # 자체 점검: 크기 그대로, 매번 다른 �
         diff = ImageStat.Stat(ImageChops.difference(out, src)).mean
         assert out.size == (900, 600) and max(diff) < 4, (name, diff)
         assert wpt == MAX_W_PT and fmt == ('png' if name.endswith('png') else 'jpg')
+    flat = Image.new('RGB', (600, 400), (10, 15, 40)); flat.paste((240, 240, 240), (150, 100, 450, 300))
+    moved = _shift(flat, random.Random(1))
+    assert moved.size == flat.size and ImageStat.Stat(ImageChops.difference(moved, flat)).mean[0] > 0.5
     print('ok', [round(x, 2) for x in diff])

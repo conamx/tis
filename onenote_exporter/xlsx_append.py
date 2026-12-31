@@ -59,8 +59,13 @@ def append_rows(path, rows, link_col=None):
         xml = re.sub(r'(<%sworksheet\b)' % p, r'\1 xmlns:r="%s"' % _REL, xml, count=1)
 
     # 마지막 행 번호와 그 행의 열별 서식
-    row_tags = list(re.finditer(r'<%srow\b[^>]*\br="(\d+)"[^>]*>(.*?)</%srow>' % (p, p), xml, re.S))
+    # 값이 든 마지막 행 다음부터 씀 (테두리만 그려진 빈 행은 덮어씀 → 표 한참 아래로 안 감)
+    row_tags = [m for m in re.finditer(r'<%srow\b[^>]*\br="(\d+)"[^>]*?(?:/>|>(.*?)</%srow>)' % (p, p), xml, re.S)
+                if re.search(r'<%s(v|t)\b' % p, m.group(2) or '')]
     last_r = int(row_tags[-1].group(1)) if row_tags else 0
+    blank = set(range(last_r + 1, last_r + len(rows) + 1))
+    xml = re.sub(r'<%srow\b[^>]*\br="(\d+)"[^>]*?(?:/>|>.*?</%srow>)' % (p, p),
+                 lambda m: '' if int(m.group(1)) in blank else m.group(0), xml, flags=re.S)
     styles = {}
     if row_tags:
         for c in re.finditer(r'<%sc\b[^>]*\br="([A-Z]+)\d+"[^>]*>' % p, row_tags[-1].group(2)):
@@ -100,7 +105,10 @@ def append_rows(path, rows, link_col=None):
 
     # 행 추가
     if f'</{p}sheetData>' in xml:
-        xml = xml.replace(f'</{p}sheetData>', ''.join(new_rows) + f'</{p}sheetData>', 1)
+        # 행 번호 순서를 지키려고 last_r 뒤에 있는 첫 행 앞에 끼움
+        nxt = next((m for m in re.finditer(r'<%srow\b[^>]*\br="(\d+)"' % p, xml) if int(m.group(1)) > end_r), None)
+        pos = nxt.start() if nxt else xml.index(f'</{p}sheetData>')
+        xml = xml[:pos] + ''.join(new_rows) + xml[pos:]
     else:
         xml = re.sub(r'<%ssheetData\s*/>' % p, f'<{p}sheetData>' + ''.join(new_rows) + f'</{p}sheetData>', xml, 1)
     # 범위 갱신

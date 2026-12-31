@@ -295,11 +295,18 @@ def record_upload(path, rows):
         raise ValueError(f'엑셀을 읽지 못했습니다: {e}')
     now = datetime.now()
     day = f'{now.month}/{now.day} {_WEEK[now.weekday()]}'
+    def pick(h, r, url):   # 엑셀 머리글 이름대로 칸을 채움 (사건번호 열이 없는 엑셀도 그대로)
+        if 'url' in h or '링크' in h: return url
+        if '날짜' in h: return r.get('날짜') or day
+        for k in ('아이디', '사건번호', '제목'):
+            if k in h: return re.sub(r'<[^>]+>', '', str(r.get(k) or '')).strip()
+        return ''
+    cols = head if any(head) else [h.lower() for h in UPLOAD_HEADER]
     new = []
     for r in rows:
         url = (r.get('url') or '').strip()
         if url and url not in have:
-            new.append([r.get('날짜') or day, r.get('아이디', ''), r.get('사건번호', ''), r.get('제목', ''), url])
+            new.append([pick(h, r, url) for h in cols])
             have.add(url)
     if new:
         xlsx_append.append_rows(path, new, link_col=url_col + 1)
