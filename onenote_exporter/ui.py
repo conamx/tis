@@ -31,13 +31,11 @@ FOOTER_PRESETS = [
         ('대덕자동차직업전문학교', False),
         ('http://www.dcaredu.com/', False),
     ]),
-    ('파이브성범죄', [
-        ('전화 예약', True),
-        ('tel:010-9276-9874', False),
-        ('네이버 예약', True),
-        ('https://naver.me/5tf4735M', False),
-        ('카카오톡', True),
-        ('http://pf.kakao.com/_kGWxhn', False),
+    ('진잠골프', [
+        ('지도', True),
+        ('진잠실내골프연습장', False),
+        ('(12번 사진 삽입)', True),
+        ('tel:0425439991', False),
     ]),
     ('니케임대차', [
         ('니케 임대차소송센터', True),
@@ -70,12 +68,6 @@ FOOTER_PRESETS = [
         ('https://pf.kakao.com/_vxjeRG', False),
         ('법률사무소오엔 홈페이지', True),
         ('https://onlaw.co.kr/onlaw/counsel/index.html', False),
-    ]),
-    ('진잠', [
-        ('지도', True),
-        ('진잠실내골프연습장', False),
-        ('(12번 사진 삽입)', True),
-        ('tel:0425439991', False),
     ]),
 ]
 
@@ -1363,7 +1355,7 @@ class OneNoteExporterGUI:
         # 프로젝트 기본값을 메인 화면 접두어/키워드/하단 프리셋에 반영
         self.prefix_var.set(clean_field(s.get('접두어', '') or '', PREFIX_MAX))
         self.keyword_var.set(clean_keyword(s.get('상단키워드', '')))
-        wanted = {('진잠' if n == '진잠골프' else n) for n in (s.get('하단프리셋') or [])}   # 예전 이름 호환
+        wanted = {('진잠골프' if n == '진잠' else n) for n in (s.get('하단프리셋') or [])}   # 예전 이름 호환
         for var, (name, _) in zip(self.footer_preset_vars, FOOTER_PRESETS):
             var.set(name in wanted)
         self.batch_var.set(str(s.get('묶음수', 5)))
