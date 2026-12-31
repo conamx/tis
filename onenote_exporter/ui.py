@@ -1099,8 +1099,11 @@ class OneNoteExporterGUI:
         if not out:
             messagebox.showinfo('로앤굿 HTML', 'OneNote 페이지 본문을 Ctrl+A → Ctrl+C로 복사한 뒤 다시 누르세요.', parent=self.ai_win)
             return
-        self.root.clipboard_clear(); self.root.clipboard_append(out)
-        messagebox.showinfo('로앤굿 HTML', '변환한 HTML을 복사했습니다.\n로앤굿 편집기의 소스 코드(<>) 창에 Ctrl+V 하세요.', parent=self.ai_win)
+        try:
+            lawgood_html.set_clipboard(out)
+        except Exception:
+            self.root.clipboard_clear(); self.root.clipboard_append(out)
+        messagebox.showinfo('로앤굿 HTML', '정리한 글을 복사했습니다.\n로앤굿 편집 화면에 바로 Ctrl+V 하세요. (소스 코드 창에 붙여도 됩니다)', parent=self.ai_win)
 
     def _codex_login(self):
         try:

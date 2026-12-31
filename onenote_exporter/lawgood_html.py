@@ -100,10 +100,45 @@ def clipboard_html():
     return frag.decode('utf-8', 'replace')
 
 
+
+def _cf_html(frag):
+    """Windows 'HTML Format' 바이트 (머리말의 위치값은 UTF-8 바이트 기준)"""
+    head = 'Version:0.9\r\nStartHTML:{:010d}\r\nEndHTML:{:010d}\r\nStartFragment:{:010d}\r\nEndFragment:{:010d}\r\n'
+    pre, post = b'<html><body><!--StartFragment-->', b'<!--EndFragment--></body></html>'
+    body = frag.encode('utf-8')
+    n = len(head.format(0, 0, 0, 0))
+    return head.format(n, n + len(pre) + len(body) + len(post), n + len(pre), n + len(pre) + len(body)).encode() + pre + body + post
+
+
+def set_clipboard(frag):
+    """편집 화면에 붙이면 서식(HTML)으로, 소스 코드 창에 붙이면 HTML 글자로 들어가게 둘 다 넣는다."""
+    import ctypes
+    from ctypes import wintypes
+    u, k = ctypes.windll.user32, ctypes.windll.kernel32
+    k.GlobalAlloc.restype = wintypes.HGLOBAL
+    k.GlobalLock.restype = ctypes.c_void_p
+    k.GlobalLock.argtypes = k.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    u.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    def put(fmt, data):
+        h = k.GlobalAlloc(0x0002, len(data))
+        ctypes.memmove(k.GlobalLock(h), data, len(data)); k.GlobalUnlock(h)
+        u.SetClipboardData(fmt, h)
+    if not u.OpenClipboard(None):
+        raise OSError('클립보드를 열 수 없습니다')
+    try:
+        u.EmptyClipboard()
+        put(u.RegisterClipboardFormatW('HTML Format'), _cf_html(frag) + b'\0')
+        put(13, (frag + '\0').encode('utf-16-le'))   # CF_UNICODETEXT
+    finally:
+        u.CloseClipboard()
+
 if __name__ == '__main__':   # 간단 자체 점검
     src = ("<div><p style=\"font-size:11pt\">&nbsp;</p><h3 style='font-size:14pt'><span style='font-weight:bold'>Q. 질문?</span></h3>"
            "<p>&bull; 하나</p><p>&bull; 둘</p><p>&nbsp;</p><p>본문 <span style='font-weight: bold'>굵게</span> &amp; 끝</p></div>")
     want = ('<h2><span style="background-color: #f1c40f;">Q. 질문?</span></h2>\n'
             '<p>• 하나<br>• 둘</p>\n<p>본문 <strong>굵게</strong> &amp; 끝</p>')
     assert convert(src) == want, convert(src)
+    b = _cf_html('<p>한글</p>')
+    sf, ef = (int(re.search(rb'%s:(\d+)' % t, b).group(1)) for t in (b'StartFragment', b'EndFragment'))
+    assert b[sf:ef] == '<p>한글</p>'.encode('utf-8') and b.endswith(b'</html>')
     print('ok')
