@@ -1,7 +1,11 @@
 """OneNote에서 복사한 페이지(클립보드 HTML) → 로앤굿 편집기 HTML 소스.
 소제목은 <h2> + 노란 형광펜, 붙어 있는 줄은 <br>로 한 문단, 글꼴·크기 지정과 빈 줄은 뺀다."""
+import base64
 import html
+import mimetypes
 import re
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 from html.parser import HTMLParser
 
 HILITE = '#f1c40f'
@@ -10,7 +14,7 @@ HILITE = '#f1c40f'
 class _P(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.blocks = []          # ('h', text) / ('p', html) / ('gap', '')
+        self.blocks = []          # ('h', text) / ('p', html) / ('img', src) / ('gap', '')
         self.cur = None           # 지금 모으는 블록 종류
         self.buf = []
         self.bold = []            # span마다 굵게 열었는지
@@ -33,6 +37,10 @@ class _P(HTMLParser):
             self._end(); self.cur = 'p'
         elif tag == 'div':      # OneNote 개요 상자: 문단을 감싸기만 함
             self._end()
+        elif tag == 'img':
+            src = _img_src(a.get('src') or '')
+            if src:
+                self._end(); self.blocks.append(('img', src))
         elif tag == 'br' and self.cur:
             self.buf.append('<br>')
         elif tag in ('span', 'b', 'strong'):
@@ -53,6 +61,23 @@ class _P(HTMLParser):
         self.buf.append(html.escape(data.replace('\r', '').replace('\n', ' '), quote=False))
 
 
+def _img_src(src):
+    """OneNote가 복사한 그림은 임시 파일(file:///…clip_image001.png) → 붙여넣을 곳에서도 보이게 data: 로 바꿈"""
+    if src.startswith(('http://', 'https://', 'data:')):
+        return src
+    if not src.startswith('file:'):
+        return ''
+    u = urlparse(src)
+    path = url2pathname((('//' + u.netloc) if u.netloc else '') + u.path)
+    try:
+        with open(path, 'rb') as f:
+            data = f.read()
+    except OSError:
+        return ''
+    mime = mimetypes.guess_type(path)[0] or 'image/png'
+    return f'data:{mime};base64,' + base64.b64encode(data).decode()
+
+
 def convert(src):
     p = _P(); p.feed(src); p.close(); p._end()
     out, lines = [], []
@@ -66,13 +91,15 @@ def convert(src):
             out.append(f'<h2><span style="background-color: {HILITE};">{s}</span></h2>')
         elif kind == 'p':
             lines.append(s)
+        elif kind == 'img':
+            flush(); out.append(f'<p><img src="{html.escape(s)}"></p>')
         else:
             flush()
     flush()
     return '\n'.join(out)
 
 
-def clipboard_html(only_onenote=False):
+def clipboard_html(only_onenote=False, hwnd=None):
     """Windows 클립보드의 'HTML Format' 조각. 없으면(only_onenote면 OneNote가 복사한 게 아니면) None.
     클립보드를 다른 프로그램이 잡고 있으면 OSError"""
     import ctypes
@@ -84,7 +111,8 @@ def clipboard_html(only_onenote=False):
     k.GlobalSize.argtypes = [wintypes.HANDLE]
     k.GlobalUnlock.argtypes = [wintypes.HANDLE]
     fmt = u.RegisterClipboardFormatW('HTML Format')
-    if not u.OpenClipboard(None):
+    u.OpenClipboard.argtypes = [wintypes.HWND]
+    if not u.OpenClipboard(hwnd):
         raise OSError('클립보드 사용 중')
     try:
         h = u.GetClipboardData(fmt)
@@ -98,7 +126,7 @@ def clipboard_html(only_onenote=False):
     finally:
         u.CloseClipboard()
     raw = raw.split(b'\0', 1)[0]
-    if only_onenote and b'OneNote' not in raw[:2000]:   # OneNote는 <meta name=Generator content="Microsoft OneNote 15"> 를 붙임
+    if only_onenote and b'OneNote' not in raw:   # OneNote는 <meta name=Generator content="Microsoft OneNote 15"> 를 붙임
         return None
     m1, m2 = re.search(rb'StartFragment:(\d+)', raw), re.search(rb'EndFragment:(\d+)', raw)
     frag = raw[int(m1.group(1)):int(m2.group(1))] if m1 and m2 else raw
@@ -115,20 +143,23 @@ def _cf_html(frag):
     return head.format(n, n + len(pre) + len(body) + len(post), n + len(pre), n + len(pre) + len(body)).encode() + pre + body + post
 
 
-def set_clipboard(frag):
+def set_clipboard(frag, hwnd=None):
     """편집 화면에 붙이면 서식(HTML)으로, 소스 코드 창에 붙이면 HTML 글자로 들어가게 둘 다 넣는다."""
     import ctypes
     from ctypes import wintypes
     u, k = ctypes.windll.user32, ctypes.windll.kernel32
     k.GlobalAlloc.restype = wintypes.HGLOBAL
+    k.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
     k.GlobalLock.restype = ctypes.c_void_p
     k.GlobalLock.argtypes = k.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
     u.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
     def put(fmt, data):
         h = k.GlobalAlloc(0x0002, len(data))
         ctypes.memmove(k.GlobalLock(h), data, len(data)); k.GlobalUnlock(h)
-        u.SetClipboardData(fmt, h)
-    if not u.OpenClipboard(None):
+        if not u.SetClipboardData(fmt, h):
+            raise OSError(f'클립보드에 넣기 실패 (오류 {k.GetLastError()})')
+    u.OpenClipboard.argtypes = [wintypes.HWND]
+    if not u.OpenClipboard(hwnd):   # 창 없이(None) 열면 EmptyClipboard 뒤 SetClipboardData가 실패할 수 있음
         raise OSError('클립보드를 열 수 없습니다')
     try:
         u.EmptyClipboard()
@@ -138,11 +169,16 @@ def set_clipboard(frag):
         u.CloseClipboard()
 
 if __name__ == '__main__':   # 간단 자체 점검
+    from pathlib import Path
     src = ("<div><h2>첫</h2><p style=\"font-size:11pt\">&nbsp;</p><h3 style='font-size:14pt'><span style='font-weight:bold'>Q. 질문?</span></h3>"
            "<p>&bull; 하나</p><p>&bull; 둘</p><p>&nbsp;</p><p>본문 <span style='font-weight: bold'>굵게</span> &amp; 끝</p></div>")
     want = ('<h2><span style="background-color: #f1c40f;">첫</span></h2>\n<p>&nbsp;</p>\n<h2><span style="background-color: #f1c40f;">Q. 질문?</span></h2>\n'
             '<p>• 하나<br>• 둘</p>\n<p>본문 <strong>굵게</strong> &amp; 끝</p>')
     assert convert(src) == want, convert(src)
+    import os, tempfile
+    fp = os.path.join(tempfile.mkdtemp(), 'clip_image001.png'); open(fp, 'wb').write(b'\x89PNG')
+    got = convert(f'<p>글</p><p><img src="{Path(fp).as_uri()}" width=300></p><p>끝</p>')
+    assert got == '<p>글</p>\n<p><img src="data:image/png;base64,iVBORw=="></p>\n<p>끝</p>', got
     b = _cf_html('<p>한글</p>')
     sf, ef = (int(re.search(rb'%s:(\d+)' % t, b).group(1)) for t in (b'StartFragment', b'EndFragment'))
     assert b[sf:ef] == '<p>한글</p>'.encode('utf-8') and b.endswith(b'</html>')

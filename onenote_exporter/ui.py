@@ -16,6 +16,7 @@ from app_config import CONFIG
 import projects as proj
 import generator
 import excel_source
+import image_wash
 
 FOOTER_PRESETS = [
     ('오토트러스트', [
@@ -295,6 +296,20 @@ class OneNoteExporterGUI:
         tk.Entry(cfg, textvariable=self.keyword_var, font=(F, 9),
                  width=22, relief=tk.FLAT, bg=C['bg'], insertbackground=C['text']
                  ).grid(row=2, column=1, padx=(0,3), pady=(0,8), ipady=4, sticky='w')
+        tk.Label(cfg, text='이미지 폴더', font=(F, 9, 'bold'),
+                 bg=C['white'], fg=C['subtext']).grid(row=2, column=3, padx=(10,4), pady=(0,8), sticky='e')
+        self.image_dir_var = tk.StringVar(value=CONFIG.get('image_dir', ''))
+        tk.Entry(cfg, textvariable=self.image_dir_var, font=(F, 9), width=22, relief=tk.FLAT,
+                 bg=C['bg'], insertbackground=C['text']
+                 ).grid(row=2, column=4, columnspan=2, padx=(0,3), pady=(0,8), ipady=4, sticky='w')
+        def _pick_img_dir():
+            d = filedialog.askdirectory(title='넣을 원본 이미지 폴더 (파일 이름순으로 위→아래)')
+            if d: self.image_dir_var.set(d)
+        tk.Button(cfg, text='선택', command=_pick_img_dir, font=(F, 8), relief=tk.FLAT,
+                  bg=C['light'], fg=C['text'], cursor='hand2').grid(row=2, column=6, pady=(0,8), sticky='w')
+        def _save_img_dir(*_):
+            CONFIG['image_dir'] = self.image_dir_var.get().strip(); app_config.save_config()
+        self.image_dir_var.trace_add('write', _save_img_dir)
 
 
         inp = tk.Frame(self.root, bg=C['white'],
@@ -728,8 +743,9 @@ class OneNoteExporterGUI:
             meta = art.get('meta') or {}
             if 'real_table' not in art and getattr(self, 'realtable_var', None) is not None:
                 art['real_table'] = bool(self.realtable_var.get())
+            imgs = image_wash.wash_folder(self.image_dir_var.get().strip())   # 글마다 새로 세탁
             ok = self.onenote.create_page(self._reviewer_for_notebook(art), title_prefix=fill_template(prefix, meta),
-                                          footer_presets=footer_presets,
+                                          footer_presets=footer_presets, images=imgs,
                                           top_keyword=fill_template(keyword, meta))
             if ok:
                 art['page_id'] = getattr(self.onenote, 'last_page_id', '')
@@ -1091,19 +1107,27 @@ class OneNoteExporterGUI:
         """OneNote에서 복사하면 클립보드를 로앤굿용으로 바로 바꿔 둔다 (0.7초마다 확인)"""
         import ctypes
         import lawgood_html
+        seq = self._clip_seq
         try:
             seq = ctypes.windll.user32.GetClipboardSequenceNumber()
             if self.lawgood_auto_var.get() and seq != self._clip_seq:
-                src = lawgood_html.clipboard_html(only_onenote=True)   # 클립보드 사용 중이면 예외 → 다음에 다시
-                self._clip_seq = seq
-                out = lawgood_html.convert(src) if src else ''
-                if out:
-                    lawgood_html.set_clipboard(out)
-                    self._clip_seq = ctypes.windll.user32.GetClipboardSequenceNumber()
+                hwnd = self.root.winfo_id()
+                try:
+                    src = lawgood_html.clipboard_html(only_onenote=True, hwnd=hwnd)
+                except OSError:
+                    src = None; seq = self._clip_seq   # 클립보드 사용 중 → 다음에 다시
+                if seq != self._clip_seq:
+                    self._clip_seq = seq
+                    out = lawgood_html.convert(src) if src else ''
+                    if out:
+                        lawgood_html.set_clipboard(out, hwnd=hwnd)
+                        self._clip_seq = ctypes.windll.user32.GetClipboardSequenceNumber()
+                        self._log('OneNote 복사 → 로앤굿 서식으로 바꿈 (이제 붙여넣기)', 'ok')
             elif not self.lawgood_auto_var.get():
                 self._clip_seq = seq
-        except Exception:
-            pass
+        except Exception as e:
+            self._clip_seq = seq   # 같은 내용으로 계속 실패 로그가 쌓이지 않게
+            self._log(f'로앤굿 서식 변환 실패: {e}', 'err')
         self.root.after(700, self._lawgood_watch)
 
     def _codex_login(self):
@@ -1318,6 +1342,7 @@ class OneNoteExporterGUI:
             '한도대기': bool(self.wait_limit_var.get()),
             '사례방식': self.source_var.get(),   # 엑셀 사례 / 직접 입력 — 프로젝트마다 기억
             '묶음수': self._batch_n(),
+            '이미지폴더': self.image_dir_var.get().strip(),
         }
 
     def _save_project_ui(self):
@@ -1359,6 +1384,8 @@ class OneNoteExporterGUI:
         for var, (name, _) in zip(self.footer_preset_vars, FOOTER_PRESETS):
             var.set(name in wanted)
         self.batch_var.set(str(s.get('묶음수', 5)))
+        if '이미지폴더' in s:
+            self.image_dir_var.set(s.get('이미지폴더') or '')
         hint = s.get('입력안내', '')
         self.direct_hint.config(text=hint if '비워' in hint else (hint + '  (비워 두고 [생성]을 누르면 지침대로 알아서 씁니다)').strip())
         self.count_var.set(str(s.get('편수', 10)))

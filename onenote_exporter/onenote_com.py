@@ -128,16 +128,34 @@ def _table_real(tbl):
     return f'<one:OE><one:Table bordersVisible="true"><one:Columns>{cols}</one:Columns>{body}</one:Table></one:OE>'
 
 
-def build_md_body_xml(article, top_keyword='', footer_presets=None):
+def _oe_image(img):
+    b64, w, h = img
+    return (f'<one:OE><one:Image format="jpg"><one:Size width="{w}" height="{h}" isSetByUser="true"/>'
+            f'<one:Data>{b64}</one:Data></one:Image></one:OE>')
+
+
+def build_md_body_xml(article, top_keyword='', footer_presets=None, images=None):
     """마크다운형 원고(blocks)를 OneNote <one:OE> 목록 XML 문자열로 만든다.
-    표가 없는 글이면 표 부분이 그냥 생략된다."""
+    표가 없는 글이면 표 부분이 그냥 생략된다.
+    images: 1번은 맨 위, 마지막은 본문 끝, 나머지는 소제목 앞에 고르게."""
+    images = list(images or [])
+    blocks = article.get('blocks') or []
+    heads = [i for i, b in enumerate(blocks) if b.get('type') == 'heading'][1:]   # 첫 소제목 앞은 1번 자리
+    mid = images[1:-1] if len(images) > 2 else []
+    at = {}
+    for k, img in enumerate(mid):
+        if heads:
+            at.setdefault(heads[(k + 1) * len(heads) // (len(mid) + 1)], []).append(img)
     parts = []
     if top_keyword and top_keyword.strip():
         for kw in top_keyword.strip().splitlines():   # 여러 줄 키워드는 한 줄씩
             if kw.strip():
                 parts.append(_oe_para(kw.strip(), SIZE_KEYWORD, bold=True))
         parts.append(_oe_blank())
-    for b in article.get('blocks') or []:
+    if images:
+        parts.append(_oe_image(images[0]))
+    for i, b in enumerate(blocks):
+        parts += [_oe_image(img) for img in at.get(i, [])]
         t = b.get('type')
         if t == 'blank':
             parts.append(_oe_blank())
@@ -152,6 +170,8 @@ def build_md_body_xml(article, top_keyword='', footer_presets=None):
             parts.append(_table_real(b) if article.get('real_table') else _table_lines(b))
         else:                                   # para, quote
             parts.append(_oe_para(b.get('text', '')))
+    if len(images) > 1:
+        parts.append(_oe_image(images[-1]))
     if footer_presets:
         parts.append(_oe_blank())
         for preset_lines in footer_presets:
@@ -339,14 +359,14 @@ class OneNoteManager:
     def get_first_section_id(self):
         return self._find_section_id(self._get_hierarchy_root())
 
-    def create_page(self, article, title_prefix='', add_footer=False, footer_presets=None, top_keyword='', retry=_MAX_RETRY):
+    def create_page(self, article, title_prefix='', add_footer=False, footer_presets=None, top_keyword='', retry=_MAX_RETRY, images=None):
         if not self.section_id:
             self.section_id = self.get_first_section_id()
         for attempt in range(1, retry + 2):
             try:
                 prefix = (title_prefix.strip() + ' ') if title_prefix.strip() else ''
                 title  = f"{prefix}{article['title']}"
-                self._create_page_all(title, article, footer_presets=footer_presets or [], top_keyword=top_keyword)
+                self._create_page_all(title, article, footer_presets=footer_presets or [], top_keyword=top_keyword, images=images)
                 return True
             except Exception as e:
                 print(f"[OneNote] 페이지 생성 실패 (시도 {attempt}/{retry+1}): {e}")
@@ -431,11 +451,11 @@ class OneNoteManager:
 
     # ── 페이지 단계 ───────────────────────────────────────────
 
-    def _create_page_all(self, title, article, footer_presets=None, top_keyword=''):
+    def _create_page_all(self, title, article, footer_presets=None, top_keyword='', images=None):
         """페이지 생성 + 제목 + 본문을 단일 PowerShell 세션에서 처리"""
         if article.get('blocks') is not None:      # 마크다운형 원고("# 1" 형식)
             return self._create_page_md(title, article, footer_presets=footer_presets,
-                                        top_keyword=top_keyword)
+                                        top_keyword=top_keyword, images=images)
         from parser import strip_markdown, to_onenote_richtext
         tmp = tempfile.mkdtemp(prefix='on_page_')
         try:
@@ -578,11 +598,11 @@ class OneNoteManager:
             self._run_ps_file(ps1, timeout=300)
         finally: shutil.rmtree(tmp, ignore_errors=True)
 
-    def _create_page_md(self, title, article, footer_presets=None, top_keyword=''):
+    def _create_page_md(self, title, article, footer_presets=None, top_keyword='', images=None):
         """마크다운형 원고 전용: 본문 XML을 파이썬에서 완성해 한 번에 넣는다.
         (표/볼드/글자크기/색을 모두 XML로 만들고, OneNote 호출 전에 XML 문법을 먼저 검증)"""
         body_xml = build_md_body_xml(article, top_keyword=top_keyword,
-                                     footer_presets=footer_presets)
+                                     footer_presets=footer_presets, images=images)
         # OneNote를 건드리기 전에 XML이 올바른지 검증 → 문제 있으면 빈 페이지가 생기기 전에 실패
         ET.fromstring(f'<root xmlns:one="{_ONE_NS}">{body_xml}</root>')
 
