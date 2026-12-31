@@ -199,6 +199,10 @@ class OneNoteExporterGUI:
         self.root = root
         self._uiq = queue.Queue()
         self.root.after(100, self._pump_ui)
+        self.lawgood_auto_var = tk.BooleanVar(value=CONFIG.get('lawgood_auto', True))
+        self._clip_seq = None
+        if os.name == 'nt':
+            self.root.after(1000, self._lawgood_watch)
         self.root.title('OneNote 글 내보내기  ·  v3.3')
         self.root.geometry('860x760')
         self.root.minsize(640, 500)
@@ -941,9 +945,11 @@ class OneNoteExporterGUI:
         tk.Button(run, text='기록(로그)', command=lambda: app_config.open_folder(app_config.LOG_DIR),
                   font=(F, 9), bg=C['light'], fg=C['text'], relief=tk.FLAT, padx=12, pady=6,
                   cursor='hand2').pack(side=tk.LEFT, padx=(6, 0))
-        tk.Button(run, text='로앤굿 HTML 복사', command=self._lawgood_html,
-                  font=(F, 9), bg=C['light'], fg=C['text'], relief=tk.FLAT, padx=12, pady=6,
-                  cursor='hand2').pack(side=tk.LEFT, padx=(6, 0))
+        def _save_auto():
+            CONFIG['lawgood_auto'] = bool(self.lawgood_auto_var.get()); app_config.save_config()
+        tk.Checkbutton(run, text='OneNote 복사 → 로앤굿 서식 자동', variable=self.lawgood_auto_var,
+                       command=_save_auto, font=(F, 9), bg=C['bg'], fg=C['text'],
+                       activebackground=C['bg'], selectcolor=C['white']).pack(side=tk.LEFT, padx=(6, 0))
         self.stop_btn = tk.Button(run, text='중지', command=self._stop_generate, font=(F, 10),
                                   bg=C['light'], fg=C['subtext'], relief=tk.FLAT, padx=16,
                                   pady=6, cursor='hand2', state=tk.DISABLED)
@@ -1089,21 +1095,24 @@ class OneNoteExporterGUI:
         if getattr(self, '_pending_section', None):
             self._apply_section(self._pending_section)
 
-    def _lawgood_html(self):
+    def _lawgood_watch(self):
+        """OneNote에서 복사하면 클립보드를 로앤굿용으로 바로 바꿔 둔다 (0.7초마다 확인)"""
+        import ctypes
         import lawgood_html
         try:
-            src = lawgood_html.clipboard_html()
+            seq = ctypes.windll.user32.GetClipboardSequenceNumber()
+            if self.lawgood_auto_var.get() and seq != self._clip_seq:
+                src = lawgood_html.clipboard_html(only_onenote=True)   # 클립보드 사용 중이면 예외 → 다음에 다시
+                self._clip_seq = seq
+                out = lawgood_html.convert(src) if src else ''
+                if out:
+                    lawgood_html.set_clipboard(out)
+                    self._clip_seq = ctypes.windll.user32.GetClipboardSequenceNumber()
+            elif not self.lawgood_auto_var.get():
+                self._clip_seq = seq
         except Exception:
-            src = None
-        out = lawgood_html.convert(src) if src else ''
-        if not out:
-            messagebox.showinfo('로앤굿 HTML', 'OneNote 페이지 본문을 Ctrl+A → Ctrl+C로 복사한 뒤 다시 누르세요.', parent=self.ai_win)
-            return
-        try:
-            lawgood_html.set_clipboard(out)
-        except Exception:
-            self.root.clipboard_clear(); self.root.clipboard_append(out)
-        messagebox.showinfo('로앤굿 HTML', '정리한 글을 복사했습니다.\n로앤굿 편집 화면에 바로 Ctrl+V 하세요. (소스 코드 창에 붙여도 됩니다)', parent=self.ai_win)
+            pass
+        self.root.after(700, self._lawgood_watch)
 
     def _codex_login(self):
         try:

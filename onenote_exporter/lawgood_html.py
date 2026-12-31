@@ -70,8 +70,9 @@ def convert(src):
     return '\n'.join(out)
 
 
-def clipboard_html():
-    """Windows 클립보드의 'HTML Format' 조각. 없으면 None"""
+def clipboard_html(only_onenote=False):
+    """Windows 클립보드의 'HTML Format' 조각. 없으면(only_onenote면 OneNote가 복사한 게 아니면) None.
+    클립보드를 다른 프로그램이 잡고 있으면 OSError"""
     import ctypes
     from ctypes import wintypes
     u, k = ctypes.windll.user32, ctypes.windll.kernel32
@@ -82,7 +83,7 @@ def clipboard_html():
     k.GlobalUnlock.argtypes = [wintypes.HANDLE]
     fmt = u.RegisterClipboardFormatW('HTML Format')
     if not u.OpenClipboard(None):
-        return None
+        raise OSError('클립보드 사용 중')
     try:
         h = u.GetClipboardData(fmt)
         if not h:
@@ -95,6 +96,8 @@ def clipboard_html():
     finally:
         u.CloseClipboard()
     raw = raw.split(b'\0', 1)[0]
+    if only_onenote and b'OneNote' not in raw[:2000]:   # OneNote는 <meta name=Generator content="Microsoft OneNote 15"> 를 붙임
+        return None
     m1, m2 = re.search(rb'StartFragment:(\d+)', raw), re.search(rb'EndFragment:(\d+)', raw)
     frag = raw[int(m1.group(1)):int(m2.group(1))] if m1 and m2 else raw
     return frag.decode('utf-8', 'replace')
