@@ -248,9 +248,10 @@ PAGES_PS = (
     "  if($i % 5 -eq 0 -or $i -eq $n){ [System.IO.File]::WriteAllText(__PROG__,\"$i/$n\") }\n"
     "  $id=$pg.GetAttribute('ID'); $lm=$pg.GetAttribute('lastModifiedTime')\n"
     "  $row=[pscustomobject]@{id=$id;title=$pg.GetAttribute('name');time=$pg.GetAttribute('dateTime');lm=$lm;head='';links='';cached=0;skipped=0}\n"
-    # 목록에서 숨길 페이지(이미 올린 '사용…' 글, ㅡㅡㅡ 구분선)는 본문을 안 읽음 → 첫 로딩이 훨씬 빠름
+    # ㅡㅡㅡ 구분선은 본문을 안 읽음. 숨길 제목('사용…' = 링크 넣은 글)은 목록에서만 숨기고 본문은 읽음(링크 내려받기에 필요, 두 번째부터는 캐시)
     "  $t=$row.title.TrimStart()\n"
-    "  if($t -match '^[ㅡ\\-─ ]*$' -or @($skip | Where-Object { $t.StartsWith($_) }).Count -gt 0){ $row.skipped=1; $rows.Add($row); continue }\n"
+    "  if($t -match '^[ㅡ\\-─ ]*$'){ $row.skipped=1; $rows.Add($row); continue }\n"
+    "  if(@($skip | Where-Object { $t.StartsWith($_) }).Count -gt 0){ $row.skipped=1 }\n"
     "  if($known.ContainsKey($id) -and $known[$id] -eq $lm){ $row.cached=1; $rows.Add($row); continue }\n"
     "  [string]$x=''\n"
     "  try{ $on.GetPageContent($id,[ref]$x,0) }catch{ continue }\n"
@@ -737,7 +738,7 @@ class OneNoteManager:
             if isinstance(data, dict):
                 data = [data]
             for r in data:
-                if r.get('skipped'):
+                if r.get('skipped') and not r.get('lm'):
                     continue
                 if r.get('cached') and r.get('id') in cache:
                     r['head'] = cache[r['id']].get('head', '')

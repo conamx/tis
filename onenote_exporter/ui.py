@@ -2422,7 +2422,7 @@ class OneNoteExporterGUI:
                 status.config(text='섹션을 고르세요.'); return
             remember()
             status.config(text='OneNote에서 페이지 목록 받는 중…', fg=C['orange'])
-            skip = hides()   # 숨길 제목('사용…')은 본문을 안 읽음 (화면 변수는 스레드 밖에서 읽기)
+            skip = hides()   # 숨길 제목('사용…')은 목록에서만 숨김 (화면 변수는 스레드 밖에서 읽기)
             t0 = time.time()
             def prog(i, n):
                 el = time.time() - t0
