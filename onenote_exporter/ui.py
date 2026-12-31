@@ -2589,10 +2589,33 @@ class OneNoteExporterGUI:
                 v.set(on); (checked.add if on else checked.discard)(pg['id'])
             count()
 
+        row_of, drag = {}, {'on': True}
+        def _row(wdg):
+            while wdg is not None and str(wdg) not in row_of:
+                wdg = wdg.master
+            return row_of.get(str(wdg)) if wdg is not None else None
+        def _set(hit):
+            pg, v = hit
+            if v.get() != drag['on']:
+                v.set(drag['on']); (checked.add if drag['on'] else checked.discard)(pg['id']); count()
+        def drag_start(e):
+            hit = _row(e.widget)
+            if hit:
+                drag['on'] = not hit[1].get(); _set(hit)
+            return 'break'
+        def drag_move(e):
+            y = e.y_root - cv.winfo_rooty()
+            if y < 0: cv.yview_scroll(-1, 'units')            # 창 밖으로 끌면 그쪽으로 스크롤
+            elif y > cv.winfo_height(): cv.yview_scroll(1, 'units')
+            hit = _row(w.winfo_containing(e.x_root, min(max(e.y_root, cv.winfo_rooty() + 2),
+                                                        cv.winfo_rooty() + cv.winfo_height() - 2)))
+            if hit: _set(hit)
+            return 'break'
+
         def show(*_):
             for c in inner.winfo_children():
                 c.destroy()
-            shown.clear()
+            shown.clear(); row_of.clear()
             a_t, b_t = a_var.get().strip(), b_var.get().strip()
             da = excel_source.label_to_date(a_t) if a_t else None
             db = excel_source.label_to_date(b_t) if b_t else None
@@ -2620,6 +2643,11 @@ class OneNoteExporterGUI:
                     tk.Label(r, text=txt, font=(F, 9), bg=C['white'], width=wd, anchor='w'
                              ).pack(side=tk.LEFT, padx=(6, 0))
                 shown.append((pg, lab, v))
+                row_of[str(r)] = (pg, v)
+                for wdg in (r, *r.winfo_children()):   # 누른 채로 위아래로 끌면 지나간 줄을 모두 같은 상태로
+                    wdg.bind('<ButtonPress-1>', drag_start)
+                    wdg.bind('<B1-Motion>', drag_move)
+                    wdg.bind('<ButtonRelease-1>', lambda e: 'break')
             cv.yview_moveto(0)
             count()
 

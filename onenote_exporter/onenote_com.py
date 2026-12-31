@@ -252,7 +252,8 @@ PAGES_PS = (
     "  $t=$row.title.TrimStart()\n"
     "  if($t -match '^[ㅡ\\-─ ]*$'){ $row.skipped=1; $rows.Add($row); continue }\n"
     "  if(@($skip | Where-Object { $t.StartsWith($_) }).Count -gt 0){ $row.skipped=1 }\n"
-    "  if($known.ContainsKey($id) -and $known[$id] -eq $lm){ $row.cached=1; $rows.Add($row); continue }\n"
+    # 수정 시각과 제목이 둘 다 같아야 캐시 사용 (다른 프로그램·컴퓨터가 링크 넣고 제목만 바꾼 경우도 다시 읽음)
+    "  if($known.ContainsKey($id) -and $known[$id] -eq ($lm + [string][char]31 + $row.title)){ $row.cached=1; $rows.Add($row); continue }\n"
     "  [string]$x=''\n"
     "  try{ $on.GetPageContent($id,[ref]$x,0) }catch{ continue }\n"
     "  $d=[xml]$x\n"
@@ -699,7 +700,8 @@ class OneNoteManager:
             Path(kf).write_text('\n'.join(x.strip() for x in skip_prefixes if x.strip()), encoding='utf-8')
             Path(sf).write_text(section_id, encoding='utf-8')
             # 'links'가 없는 옛 캐시는 다시 읽게 함
-            Path(cf).write_text('\n'.join(f"{k}\t{v.get('lm', '')}" for k, v in cache.items() if 'links' in v),
+            Path(cf).write_text('\n'.join(f"{k}\t{v.get('lm', '')}\x1f{v['title']}" for k, v in cache.items()
+                                          if 'links' in v and 'title' in v and not re.search(r'[\t\r\n]', v['title'])),
                                 encoding='utf-8')
             Path(ps1).write_text(PAGES_PS.replace('__SID__', self._q(sf)).replace('__OUT__', self._q(of))
                                  .replace('__CACHE__', self._q(cf)).replace('__PROG__', self._q(pf))
@@ -744,7 +746,7 @@ class OneNoteManager:
                     r['head'] = cache[r['id']].get('head', '')
                     r['links'] = cache[r['id']].get('links', '')
                 else:
-                    cache[r.get('id', '')] = {'lm': r.get('lm', ''), 'head': r.get('head', ''),
+                    cache[r.get('id', '')] = {'lm': r.get('lm', ''), 'title': r.get('title') or '', 'head': r.get('head', ''),
                                               'links': r.get('links', '')}
             try:
                 Path(cache_path).write_text(json.dumps(cache, ensure_ascii=False), encoding='utf-8')
