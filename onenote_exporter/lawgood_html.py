@@ -61,7 +61,9 @@ def convert(src):
         lines.clear()
     for kind, s in p.blocks:
         if kind == 'h':
-            flush(); out.append(f'<h2><span style="background-color: {HILITE};">{s}</span></h2>')
+            flush()
+            if out: out.append('<p>&nbsp;</p>')   # 소제목 앞 빈 줄(첫 소제목 제외)
+            out.append(f'<h2><span style="background-color: {HILITE};">{s}</span></h2>')
         elif kind == 'p':
             lines.append(s)
         else:
@@ -136,9 +138,9 @@ def set_clipboard(frag):
         u.CloseClipboard()
 
 if __name__ == '__main__':   # 간단 자체 점검
-    src = ("<div><p style=\"font-size:11pt\">&nbsp;</p><h3 style='font-size:14pt'><span style='font-weight:bold'>Q. 질문?</span></h3>"
+    src = ("<div><h2>첫</h2><p style=\"font-size:11pt\">&nbsp;</p><h3 style='font-size:14pt'><span style='font-weight:bold'>Q. 질문?</span></h3>"
            "<p>&bull; 하나</p><p>&bull; 둘</p><p>&nbsp;</p><p>본문 <span style='font-weight: bold'>굵게</span> &amp; 끝</p></div>")
-    want = ('<h2><span style="background-color: #f1c40f;">Q. 질문?</span></h2>\n'
+    want = ('<h2><span style="background-color: #f1c40f;">첫</span></h2>\n<p>&nbsp;</p>\n<h2><span style="background-color: #f1c40f;">Q. 질문?</span></h2>\n'
             '<p>• 하나<br>• 둘</p>\n<p>본문 <strong>굵게</strong> &amp; 끝</p>')
     assert convert(src) == want, convert(src)
     b = _cf_html('<p>한글</p>')
