@@ -941,6 +941,9 @@ class OneNoteExporterGUI:
         tk.Button(run, text='기록(로그)', command=lambda: app_config.open_folder(app_config.LOG_DIR),
                   font=(F, 9), bg=C['light'], fg=C['text'], relief=tk.FLAT, padx=12, pady=6,
                   cursor='hand2').pack(side=tk.LEFT, padx=(6, 0))
+        tk.Button(run, text='로앤굿 HTML 복사', command=self._lawgood_html,
+                  font=(F, 9), bg=C['light'], fg=C['text'], relief=tk.FLAT, padx=12, pady=6,
+                  cursor='hand2').pack(side=tk.LEFT, padx=(6, 0))
         self.stop_btn = tk.Button(run, text='중지', command=self._stop_generate, font=(F, 10),
                                   bg=C['light'], fg=C['subtext'], relief=tk.FLAT, padx=16,
                                   pady=6, cursor='hand2', state=tk.DISABLED)
@@ -1085,6 +1088,19 @@ class OneNoteExporterGUI:
         self._refresh_section_pickers()
         if getattr(self, '_pending_section', None):
             self._apply_section(self._pending_section)
+
+    def _lawgood_html(self):
+        import lawgood_html
+        try:
+            src = lawgood_html.clipboard_html()
+        except Exception:
+            src = None
+        out = lawgood_html.convert(src) if src else ''
+        if not out:
+            messagebox.showinfo('로앤굿 HTML', 'OneNote 페이지 본문을 Ctrl+A → Ctrl+C로 복사한 뒤 다시 누르세요.', parent=self.ai_win)
+            return
+        self.root.clipboard_clear(); self.root.clipboard_append(out)
+        messagebox.showinfo('로앤굿 HTML', '변환한 HTML을 복사했습니다.\n로앤굿 편집기의 소스 코드(<>) 창에 Ctrl+V 하세요.', parent=self.ai_win)
 
     def _codex_login(self):
         try:
